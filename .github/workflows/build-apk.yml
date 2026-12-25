@@ -26,11 +26,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android 37 SDK
+      - name: Prepare the Android SDK
         run: |
           SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-37"
+          # Gradle downloads the exact Android platform it needs once licences are accepted
+          "$SDKMANAGER" --list 2>/dev/null | grep "platforms;android-3" || true
 
       - name: Create the debug signing key
         run: keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
