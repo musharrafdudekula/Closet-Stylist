@@ -336,7 +336,10 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isOwner(userId) && isValidDayKey(dayKey);
+        // QA-05: only records last written more than 25 hours ago can be removed, so today's
+      // counter can never be deleted and recreated at 0. (A Pacific day is at most 25 hours.)
+      allow delete: if isOwner(userId) && isValidDayKey(dayKey)
+        && resource.data.updatedAt < request.time - duration.value(25, 'h');
       }
     }
   }

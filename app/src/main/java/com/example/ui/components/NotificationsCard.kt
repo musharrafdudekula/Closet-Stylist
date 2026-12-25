@@ -4,6 +4,7 @@ import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +85,7 @@ fun NotificationsCard(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
-    var showTimePicker by remember { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var cityDraft by remember { mutableStateOf(settings.weatherCity) }
     LaunchedEffect(settings.weatherCity) {
         cityDraft = settings.weatherCity
@@ -173,9 +175,11 @@ fun NotificationsCard(
             HorizontalDivider(color = colors.border)
 
             // How often segmented control
+            // QA-32: these controls only apply to style nudges, so dim and lock them when nudges are off.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -203,7 +207,7 @@ fun NotificationsCard(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clip(CircleShape)
-                                .clickable { onSelectFrequency(freq) }
+                                .clickable(enabled = settings.nudgesEnabled) { onSelectFrequency(freq) }
                                 .testTag("notifications_freq_${freq.key}"),
                             shape = CircleShape,
                             color = if (selected) MaterialTheme.colorScheme.primary else colors.muted,
@@ -231,7 +235,8 @@ fun NotificationsCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .clickable { showTimePicker = true }
+                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
+                    .clickable(enabled = settings.nudgesEnabled) { showTimePicker = true }
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .testTag("notifications_time_row"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -268,10 +273,12 @@ fun NotificationsCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
+                    enabled = settings.nudgesEnabled,
                     value = cityDraft,
                     onValueChange = { if (it.length <= 60) cityDraft = it },
                     singleLine = true,
@@ -313,7 +320,7 @@ fun NotificationsCard(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                         unfocusedBorderColor = colors.inputBorder,
                     ),
                     modifier = Modifier
@@ -335,6 +342,7 @@ fun NotificationsCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 60.dp)
+                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -358,6 +366,7 @@ fun NotificationsCard(
                     )
                 }
                 Switch(
+                    enabled = settings.nudgesEnabled,
                     checked = settings.aiNudgesEnabled,
                     onCheckedChange = onToggleAiNudges,
                     modifier = Modifier.testTag("notifications_ai_toggle"),
@@ -436,11 +445,21 @@ fun NotificationsCard(
             onDismissRequest = { showTimePicker = false },
             title = { Text("Nudge time") },
             text = {
-                Box(
+                // QA-04: nudges are skipped during quiet hours (10 PM–8 AM), so don't let a time
+                // in that window be saved silently.
+                val inQuietHours = com.example.notifications.NudgePhraseBank.isQuietHours(pickerState.hour)
+                androidx.compose.foundation.layout.Column(
                     modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     TimePicker(state = pickerState)
+                    if (inQuietHours) {
+                        Text(
+                            text = "Nudges are paused from 10 PM to 8 AM. Pick a time between 8:00 AM and 9:59 PM.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -449,6 +468,7 @@ fun NotificationsCard(
                         onSelectTime(pickerState.hour, pickerState.minute)
                         showTimePicker = false
                     },
+                    enabled = !com.example.notifications.NudgePhraseBank.isQuietHours(pickerState.hour),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

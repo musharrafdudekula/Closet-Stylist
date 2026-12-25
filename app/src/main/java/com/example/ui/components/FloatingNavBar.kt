@@ -394,7 +394,7 @@ fun ClosetFloatingNavBar(
                                         Text(
                                             text = if (pendingPhotoCount > 99) "99+" else pendingPhotoCount.toString(),
                                             color = Color.White,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp /* QA-14: 12 sp minimum */,
                                             fontWeight = FontWeight.SemiBold,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFeatureSettings = "tnum",

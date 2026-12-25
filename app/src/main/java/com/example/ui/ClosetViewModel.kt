@@ -274,6 +274,22 @@ class ClosetViewModel(
             UserUsage(dayKey = _currentDayKey.value),
         )
 
+    /**
+     * QA-06: each Momo voice session uses one styling request, so voice chat can't drain the
+     * shared Gemini quota without limit. Returns a failure carrying a user-facing message.
+     */
+    suspend fun reserveVoiceSession(): Result<Unit> {
+        val res = repository.incrementUsageOrThrow(UsageKind.STYLE, AiUsageHelper.currentPacificDayKey())
+        if (res.isSuccess) return Result.success(Unit)
+        val err = res.exceptionOrNull()
+        val message = if (err is UserDailyLimitException) {
+            err.message ?: "That's all the styling for today. Momo is back tomorrow."
+        } else {
+            "Couldn't check your daily limit. Check your connection and try again."
+        }
+        return Result.failure(IllegalStateException(message))
+    }
+
     fun isCurrentUserExempt(limits: UsageLimits = usageLimits.value): Boolean {
         val uid = Firebase.auth.currentUser?.uid ?: return false
         return uid in limits.exemptUids
@@ -1165,7 +1181,7 @@ class ClosetViewModel(
     fun makeStudioRenderForItem(item: ClothingItem) {
         if (_itemProcessingId.value != null) return
         if (!RenderClient.isConfigured) {
-            showToast("Set your Cloudflare Worker URL in RenderClient.kt to use mannequin views.", ToastType.INFO)
+            showToast("Mannequin views aren't available yet.", ToastType.INFO)
             return
         }
         if (!_isOnline.value) {
@@ -1870,7 +1886,8 @@ class ClosetViewModel(
             if (savedItemIds.distinct().size >= 2) {
                 val outfit = GeneratedOutfit(
                     title = active.outfitTitle.ifBlank {
-                        active.reviewCards.take(2).joinToString(" And ") { it.name }.take(80)
+                        active.reviewCards.take(2).joinToString(" and ") { it.name }
+                .let { s -> if (s.length <= 80) s else s.take(79).substringBeforeLast(' ').trimEnd() + "…" } // QA-12
                     },
                     itemIds = savedItemIds.distinct().take(12),
                     why = "Spotted together in your gallery photo.",

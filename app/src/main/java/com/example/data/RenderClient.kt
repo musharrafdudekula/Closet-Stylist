@@ -23,7 +23,7 @@ class RenderLimitException(val code: String, val resetAtIso: String?) : Exceptio
  */
 object RenderClient {
     // Replace with your Worker address, e.g. https://closet-render.<your-subdomain>.workers.dev
-    const val WORKER_URL = "https://closet-render.YOUR-SUBDOMAIN.workers.dev"
+    const val WORKER_URL = "https://closet-render.musharrafdudekula1.workers.dev"
 
     /** True only when [WORKER_URL] has been replaced with a real deployed Cloudflare Worker URL. */
     val isConfigured: Boolean
@@ -33,7 +33,7 @@ object RenderClient {
     suspend fun render(reference: Bitmap, prompt: String): Result<Bitmap> = withContext(Dispatchers.IO) {
         if (!isConfigured) {
             return@withContext Result.failure(
-                IllegalStateException("Mannequin renderer URL isn't set up yet. Add your Cloudflare Worker URL in RenderClient.kt."),
+                IllegalStateException("Mannequin views aren't available yet."),
             )
         }
         try {

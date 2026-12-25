@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,10 +138,10 @@ fun ItemDetailScreen(
     val itemMap = remember(allItems) { allItems.associateBy { it.id } }
 
     var menuExpanded by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var showEditSheet by remember { mutableStateOf(false) }
-    var showAllPhotosSheet by remember { mutableStateOf(false) }
-    var showRecutPicker by remember { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showEditSheet by rememberSaveable { mutableStateOf(false) }
+    var showAllPhotosSheet by rememberSaveable { mutableStateOf(false) }
+    var showRecutPicker by rememberSaveable { mutableStateOf(false) }
     var previewPhoto by remember { mutableStateOf<WardrobePhoto?>(null) }
     val scrollState = rememberScrollState()
     val itemHazeState = rememberHazeState()
@@ -170,7 +171,10 @@ fun ItemDetailScreen(
             if (item.colour.isNotBlank()) add(item.colour)
             if (item.pattern.isNotBlank()) add(item.pattern)
             addAll(item.tags.filter { it.isNotBlank() })
-        }.distinct()
+        }
+            // QA-36: sentence-case every chip so "Layer" and "solid" don't sit side by side.
+            .map { chip -> chip.trim().replaceFirstChar { c -> c.uppercase() } }
+            .distinctBy { it.lowercase() }
     }
 
     Box(
@@ -560,7 +564,8 @@ fun ItemDetailScreen(
                                 },
                             )
                         }
-                        if (studioRendersEnabled) {
+                        // QA-26: only offer re-rendering when the render Worker is set up.
+                        if (studioRendersEnabled && com.example.data.RenderClient.isConfigured) {
                             DropdownMenuItem(
                                 text = { Text("Re-render mannequin view") },
                                 leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },

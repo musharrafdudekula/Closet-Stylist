@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,7 +122,7 @@ fun ProfileScreen(
         onVisibilityChange = onNavBarVisibilityChange,
     )
 
-    var draftNotes by remember { mutableStateOf("") }
+    var draftNotes by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(profile?.styleNotes) {
         draftNotes = profile?.styleNotes.orEmpty()
     }
@@ -245,7 +246,7 @@ fun ProfileScreen(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.background,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                                 unfocusedBorderColor = colors.inputBorder,
                             ),
                             textStyle = MaterialTheme.typography.bodyLarge,

@@ -74,7 +74,7 @@ import kotlin.math.abs
 private val TileLightNormal = Color(0xFFEFECE7)
 private val TileLightCharcoal = Color(0xFF2A292C)
 private val TileDarkNormal = Color(0xFF232325)
-private val TileDarkElevated = Color(0xFF3A383C)
+private val TileDarkElevated = Color(0xFF5A5760) // QA-31: lighter, so dark garments stand out
 
 /**
  * Picks product-tile background from theme and garment lightness (0..1) so white shirts

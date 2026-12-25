@@ -157,7 +157,8 @@ fun itemMatchesFilterChip(item: ClothingItem, chip: WardrobeFilterChip): Boolean
 }
 
 fun isLightGarment(lightness: Float): Boolean = lightness > 0.78f
-fun isDarkGarment(lightness: Float): Boolean = lightness < 0.18f
+// QA-31: was 0.18. Black and charcoal cutouts measured around 0.2–0.3 and still sank into dark tiles.
+fun isDarkGarment(lightness: Float): Boolean = lightness < 0.32f
 
 data class OccasionOption(
     val label: String,

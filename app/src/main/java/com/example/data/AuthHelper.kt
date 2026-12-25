@@ -22,6 +22,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
@@ -43,6 +44,47 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 fun isEmailPasswordUser(): Boolean {
     val user = Firebase.auth.currentUser ?: return false
     return user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+}
+
+/**
+ * Returns true when the signed-in user created an email/password account that still needs
+ * email verification. Google Sign-In accounts are already verified by Google and never gated.
+ */
+fun needsEmailVerification(user: FirebaseUser): Boolean {
+    if (user.isEmailVerified) return false
+    if (user.email.isNullOrBlank()) return false
+    val isGoogle = user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
+    if (isGoogle) return false
+    val isEmailPassword = user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+    return isEmailPassword
+}
+
+suspend fun sendVerificationEmailLink(): Result<Unit> {
+    val user = Firebase.auth.currentUser
+        ?: return Result.failure(IllegalStateException("Please sign in again."))
+    return try {
+        user.sendEmailVerification().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logAuthFailure("Verification link", e)
+        Result.failure(IllegalStateException(friendlyAuthError(e)))
+    }
+}
+
+suspend fun reloadAndCheckEmailVerified(): Result<Boolean> {
+    val user = Firebase.auth.currentUser
+        ?: return Result.failure(IllegalStateException("Please sign in again."))
+    return try {
+        user.reload().await()
+        Result.success(Firebase.auth.currentUser?.isEmailVerified == true)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logAuthFailure("Reload user", e)
+        Result.failure(IllegalStateException(friendlyAuthError(e)))
+    }
 }
 
 private fun isExpectedUserAuthError(e: Exception): Boolean = when (e) {

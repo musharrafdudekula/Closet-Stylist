@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,6 +107,7 @@ fun VoiceTranscribeIconButton(
     val recorder = remember(context) { VoiceNoteRecorder(context) }
     var isRecording by remember { mutableStateOf(false) }
     var isTranscribing by remember { mutableStateOf(false) }
+    var micBlocked by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(recorder) {
         onDispose { recorder.stopAndDiscard() }
@@ -121,9 +123,14 @@ fun VoiceTranscribeIconButton(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
+            micBlocked = false
             startRecording()
         } else {
-            onError("Allow microphone access to dictate notes.")
+            micBlocked = isPermissionPermanentlyDenied(context, Manifest.permission.RECORD_AUDIO)
+            onError(
+                if (micBlocked) "Microphone access is off. Tap the mic again to open Settings."
+                else "Allow microphone access to dictate notes.",
+            )
         }
     }
 
@@ -173,6 +180,8 @@ fun VoiceTranscribeIconButton(
                     ) == PackageManager.PERMISSION_GRANTED
                     if (granted) {
                         startRecording()
+                    } else if (micBlocked) {
+                        openAppPermissionSettings(context)
                     } else {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
@@ -238,6 +247,9 @@ fun MomoVoiceSheet(
     items: List<ClothingItem>,
     styleNotes: String,
     onDismiss: () -> Unit,
+    // QA-06: lets the caller count each voice session against the daily styling limit.
+    // Return a failure with a user-facing message to block the session.
+    onBeforeStart: suspend () -> Result<Unit> = { Result.success(Unit) },
 ) {
     val context = LocalContext.current
     val colors = ClosetTheme.colors
@@ -249,6 +261,7 @@ fun MomoVoiceSheet(
     var userTranscript by remember { mutableStateOf("") }
     var momoTranscript by remember { mutableStateOf("") }
     var liveSession by remember { mutableStateOf<LiveSession?>(null) }
+    var micBlocked by rememberSaveable { mutableStateOf(false) }
 
     val wardrobeSummary = remember(items) {
         if (items.isEmpty()) {
@@ -291,6 +304,12 @@ fun MomoVoiceSheet(
         userTranscript = ""
         momoTranscript = ""
         scope.launch {
+            val gate = onBeforeStart()
+            if (gate.isFailure) {
+                errorMessage = gate.exceptionOrNull()?.message ?: "That's all the styling for today."
+                phase = LiveVoicePhase.ERROR
+                return@launch
+            }
             try {
                 val systemText = buildString {
                     append("You are Momo, a warm, witty, concise personal wardrobe stylist cat talking out loud to ")
@@ -350,9 +369,15 @@ fun MomoVoiceSheet(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
+            micBlocked = false
             startLiveSession()
         } else {
-            errorMessage = "Allow microphone access to talk to Momo."
+            micBlocked = isPermissionPermanentlyDenied(context, Manifest.permission.RECORD_AUDIO)
+            errorMessage = if (micBlocked) {
+                "Microphone access is off for Closet Stylist. Turn it on in Settings to talk to Momo."
+            } else {
+                "Allow microphone access to talk to Momo."
+            }
             phase = LiveVoicePhase.ERROR
         }
     }
@@ -526,6 +551,8 @@ fun MomoVoiceSheet(
                         ) == PackageManager.PERMISSION_GRANTED
                         if (granted) {
                             startLiveSession()
+                        } else if (micBlocked) {
+                            openAppPermissionSettings(context)
                         } else {
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
@@ -543,7 +570,11 @@ fun MomoVoiceSheet(
                     Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (phase == LiveVoicePhase.ERROR) "Try again" else "Start talking",
+                        text = when {
+                            micBlocked -> "Open settings"
+                            phase == LiveVoicePhase.ERROR -> "Try again"
+                            else -> "Start talking"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                     )
                 }

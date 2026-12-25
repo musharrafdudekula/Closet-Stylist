@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +147,7 @@ fun AddPhotoQueueSheet(
         }
     }
 
+    var cameraBlocked by rememberSaveable { mutableStateOf(false) }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -154,7 +156,12 @@ fun AddPhotoQueueSheet(
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
         } else {
-            onShowError("Camera permission is needed to take photos.")
+            // QA-23: once Android stops asking, send the user to Settings on the next tap.
+            cameraBlocked = isPermissionPermanentlyDenied(context, Manifest.permission.CAMERA)
+            onShowError(
+                if (cameraBlocked) "Camera access is off. Tap Take photo again to open Settings."
+                else "Camera permission is needed to take photos.",
+            )
         }
     }
 
@@ -175,6 +182,8 @@ fun AddPhotoQueueSheet(
             val uri = ImageUtils.createCameraCaptureUri(context)
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
+        } else if (cameraBlocked) {
+            openAppPermissionSettings(context)
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -1001,7 +1010,7 @@ private fun ReviewPieceItemCard(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                         unfocusedBorderColor = colors.inputBorder,
                     ),
                     textStyle = MaterialTheme.typography.bodyMedium,
@@ -1022,7 +1031,7 @@ private fun ReviewPieceItemCard(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.background,
                             unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                             unfocusedBorderColor = colors.inputBorder,
                         ),
                         textStyle = MaterialTheme.typography.bodyMedium,
@@ -1055,10 +1064,11 @@ private fun BlankManualItemForm(
     onSave: (name: String, category: String, colour: String, tagsCsv: String) -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    var name by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("Top") }
-    var colour by remember { mutableStateOf("") }
-    var tagsText by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    // QA-35: no pre-selected category, so quick manual entries aren't filed as Tops by mistake.
+    var category by rememberSaveable { mutableStateOf("") }
+    var colour by rememberSaveable { mutableStateOf("") }
+    var tagsText by rememberSaveable { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
@@ -1095,7 +1105,7 @@ private fun BlankManualItemForm(
             }
             Button(
                 onClick = { onSave(name, category, colour, tagsText) },
-                enabled = name.trim().isNotEmpty(),
+                enabled = name.trim().isNotEmpty() && category.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.coral,
                     contentColor = colors.coralForeground,

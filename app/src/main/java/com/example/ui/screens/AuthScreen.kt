@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -53,14 +54,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -75,13 +80,24 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.data.MascotMood
+import com.example.data.OtpApiException
+import com.example.data.OtpClient
 import com.example.data.attemptAutoSignIn
+import com.example.data.isValidOtpCode
+import com.example.data.needsEmailVerification
 import com.example.data.onGoogleSignInClicked
+import com.example.data.reloadAndCheckEmailVerified
+import com.example.data.sanitizeOtpInput
 import com.example.data.sendPasswordReset
+import com.example.data.sendVerificationEmailLink
 import com.example.data.signInWithEmail
 import com.example.data.signUpWithEmail
 import com.example.ui.components.MomoMascot
+import com.example.ui.components.OtpCodeInput
 import com.example.ui.theme.ClosetTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
@@ -91,11 +107,15 @@ private enum class AuthMode {
     SIGN_UP,
     FORGOT,
     CHECK_EMAIL,
+    VERIFY_EMAIL,
 }
 
 @Composable
 fun AuthScreen(
+    pendingVerificationEmail: String? = null,
     onAuthSuccess: () -> Unit,
+    onEmailVerified: () -> Unit = onAuthSuccess,
+    onSignOutPending: () -> Unit = {},
 ) {
     val colors = ClosetTheme.colors
     val context = LocalContext.current
@@ -103,33 +123,194 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var mode by remember { mutableStateOf(AuthMode.SIGN_IN) }
-    var nickname by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    // QA-03: typed text and the current step survive rotation and process death.
+    // Passwords and in-flight "busy" flags deliberately stay in plain remember.
+    var mode by rememberSaveable {
+        mutableStateOf(if (!pendingVerificationEmail.isNullOrBlank()) AuthMode.VERIFY_EMAIL else AuthMode.SIGN_IN)
+    }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf(pendingVerificationEmail.orEmpty()) }
     var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var passwordFocused by remember { mutableStateOf(false) }
 
+    var otpCode by rememberSaveable { mutableStateOf("") }
+    var resendCooldownSec by rememberSaveable { mutableIntStateOf(0) }
+    var otpAutoSentForEmail by rememberSaveable { mutableStateOf<String?>(null) }
+    var infoBanner by rememberSaveable { mutableStateOf<String?>(null) }
+    var linkSent by rememberSaveable { mutableStateOf(false) }
+    var useLinkFallback by remember { mutableStateOf(!OtpClient.isConfigured) }
+
     var isBusy by remember { mutableStateOf(false) }
+    // QA-08: field-level errors shown under the field they belong to.
+    var emailError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    val emailFocus = remember { FocusRequester() }
+    val passwordFocus = remember { FocusRequester() }
+    // QA-11: each step starts clean: password hidden, no leftover field errors.
+    LaunchedEffect(mode) {
+        passwordVisible = false
+        emailError = null
+        passwordError = null
+    }
     var isGoogleBusy by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val anyBusy = isBusy || isGoogleBusy
 
+    // Keep UI synced when MainActivity passes an unverified pending user (e.g. on app resume)
+    LaunchedEffect(pendingVerificationEmail) {
+        if (!pendingVerificationEmail.isNullOrBlank()) {
+            email = pendingVerificationEmail
+            mode = AuthMode.VERIFY_EMAIL
+            errorMessage = null
+        }
+    }
+
+    // Live 1-second countdown for resend cooldown
+    LaunchedEffect(resendCooldownSec) {
+        if (resendCooldownSec > 0) {
+            delay(1000L)
+            resendCooldownSec -= 1
+        }
+    }
+
+    fun sendOtpCode(isResend: Boolean = false) {
+        if (isBusy || resendCooldownSec > 0) return
+        errorMessage = null
+        infoBanner = null
+        isBusy = true
+        scope.launch {
+            OtpClient.sendOtp()
+                .onSuccess { res ->
+                    isBusy = false
+                    if (res.alreadyVerified) {
+                        onEmailVerified()
+                    } else {
+                        resendCooldownSec = res.cooldownSec.coerceAtLeast(30)
+                        infoBanner = if (isResend) {
+                            "A new 6-digit code is on its way."
+                        } else {
+                            "We sent a 6-digit code to ${email.trim()}."
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    isBusy = false
+                    val apiErr = err as? OtpApiException
+                    if (apiErr != null && apiErr.cooldownSec > 0) {
+                        resendCooldownSec = apiErr.cooldownSec.coerceAtMost(3600)
+                    }
+                    errorMessage = err.message ?: "Couldn't send the verification code."
+                }
+        }
+    }
+
+    fun verifyOtpCode() {
+        focusManager.clearFocus()
+        val clean = sanitizeOtpInput(otpCode)
+        if (!isValidOtpCode(clean)) {
+            errorMessage = "Enter the 6-digit code from your email."
+            return
+        }
+        errorMessage = null
+        infoBanner = null
+        isBusy = true
+        scope.launch {
+            OtpClient.verifyOtp(clean)
+                .onSuccess {
+                    isBusy = false
+                    otpCode = ""
+                    onEmailVerified()
+                }
+                .onFailure { err ->
+                    isBusy = false
+                    errorMessage = err.message ?: "That code didn't match. Try again."
+                }
+        }
+    }
+
+    fun sendVerificationLink() {
+        if (isBusy || resendCooldownSec > 0) return
+        errorMessage = null
+        infoBanner = null
+        isBusy = true
+        scope.launch {
+            sendVerificationEmailLink()
+                .onSuccess {
+                    isBusy = false
+                    linkSent = true
+                    resendCooldownSec = 60
+                    infoBanner = "Verification link sent to ${email.trim()}. Open it, then tap Continue."
+                }
+                .onFailure { err ->
+                    isBusy = false
+                    errorMessage = err.message ?: "Couldn't send the verification email."
+                }
+        }
+    }
+
+    fun checkVerificationLinkStatus() {
+        if (isBusy) return
+        errorMessage = null
+        infoBanner = null
+        isBusy = true
+        scope.launch {
+            reloadAndCheckEmailVerified()
+                .onSuccess { verified ->
+                    isBusy = false
+                    if (verified) {
+                        onEmailVerified()
+                    } else {
+                        errorMessage = "Your email isn't verified yet. Tap the link in your inbox (check spam too), then try again."
+                    }
+                }
+                .onFailure { err ->
+                    isBusy = false
+                    errorMessage = err.message ?: "Couldn't check verification status."
+                }
+        }
+    }
+
+    // Auto-send OTP once when arriving at VERIFY_EMAIL with the OTP Worker configured
+    LaunchedEffect(mode, email, useLinkFallback) {
+        val trimmed = email.trim()
+        if (
+            mode == AuthMode.VERIFY_EMAIL &&
+            OtpClient.isConfigured &&
+            !useLinkFallback &&
+            trimmed.isNotBlank() &&
+            otpAutoSentForEmail != trimmed
+        ) {
+            otpAutoSentForEmail = trimmed
+            sendOtpCode(isResend = false)
+        }
+    }
+
     BackHandler(enabled = mode != AuthMode.SIGN_IN) {
+        if (mode == AuthMode.VERIFY_EMAIL) {
+            otpCode = ""
+            otpAutoSentForEmail = null
+            infoBanner = null
+            errorMessage = null
+            onSignOutPending()
+        }
         mode = AuthMode.SIGN_IN
         errorMessage = null
+        infoBanner = null
         passwordFocused = false
     }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope,
-        )
+        if (pendingVerificationEmail.isNullOrBlank()) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {},
+                scope = scope,
+            )
+        }
     }
 
     val mascotMood = when {
@@ -142,15 +323,19 @@ fun AuthScreen(
     fun submitEmailForm() {
         focusManager.clearFocus()
         errorMessage = null
+        emailError = null
+        passwordError = null
         val trimmedEmail = email.trim()
         if (!EMAIL_PATTERN.matches(trimmedEmail)) {
-            errorMessage = "Please enter a valid email address."
+            emailError = "Enter a valid email address."
+            runCatching { emailFocus.requestFocus() }
             return
         }
         when (mode) {
             AuthMode.SIGN_IN -> {
                 if (password.length < 6) {
-                    errorMessage = "Password needs at least 6 characters."
+                    passwordError = "Password needs at least 6 characters."
+                    runCatching { passwordFocus.requestFocus() }
                     return
                 }
                 isBusy = true
@@ -158,7 +343,19 @@ fun AuthScreen(
                     signInWithEmail(trimmedEmail, password)
                         .onSuccess {
                             isBusy = false
-                            onAuthSuccess()
+                            val signedInUser = Firebase.auth.currentUser
+                            if (signedInUser != null && needsEmailVerification(signedInUser)) {
+                                email = signedInUser.email ?: trimmedEmail
+                                otpCode = ""
+                                otpAutoSentForEmail = null
+                                errorMessage = null
+                                infoBanner = null
+                                linkSent = false
+                                useLinkFallback = !OtpClient.isConfigured
+                                mode = AuthMode.VERIFY_EMAIL
+                            } else {
+                                onAuthSuccess()
+                            }
                         }
                         .onFailure { err ->
                             isBusy = false
@@ -169,7 +366,8 @@ fun AuthScreen(
 
             AuthMode.SIGN_UP -> {
                 if (password.length < 6) {
-                    errorMessage = "Password needs at least 6 characters."
+                    passwordError = "Password needs at least 6 characters."
+                    runCatching { passwordFocus.requestFocus() }
                     return
                 }
                 isBusy = true
@@ -177,7 +375,13 @@ fun AuthScreen(
                     signUpWithEmail(trimmedEmail, password, nickname)
                         .onSuccess {
                             isBusy = false
-                            onAuthSuccess()
+                            otpCode = ""
+                            otpAutoSentForEmail = null
+                            errorMessage = null
+                            infoBanner = null
+                            linkSent = false
+                            useLinkFallback = !OtpClient.isConfigured
+                            mode = AuthMode.VERIFY_EMAIL
                         }
                         .onFailure { err ->
                             isBusy = false
@@ -202,16 +406,29 @@ fun AuthScreen(
             }
 
             AuthMode.CHECK_EMAIL -> Unit
+            AuthMode.VERIFY_EMAIL -> verifyOtpCode()
         }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = colors.card,
         unfocusedContainerColor = colors.card,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        // QA-10: a neutral focus ring, so coral is reserved for actions and red for errors.
+        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
         unfocusedBorderColor = colors.inputBorder,
-        cursorColor = MaterialTheme.colorScheme.primary,
+        cursorColor = MaterialTheme.colorScheme.onSurface,
     )
+
+    // QA-07: when the keyboard opens, scroll the form so the main button stays reachable.
+    val formScroll = rememberScrollState()
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible) {
+        if (imeVisible) {
+            delay(200)
+            formScroll.animateScrollTo(formScroll.maxValue)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -225,7 +442,7 @@ fun AuthScreen(
                 .widthIn(max = 480.dp)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(formScroll)
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.Center,
         ) {
@@ -244,10 +461,11 @@ fun AuthScreen(
                 Column {
                     Text(
                         text = when (currentMode) {
-                            AuthMode.SIGN_IN -> "Closet Stylist"
+                            AuthMode.SIGN_IN -> "Welcome back" // QA-11: action-style heading, like the other steps
                             AuthMode.SIGN_UP -> "Create your closet"
                             AuthMode.FORGOT -> "Reset password"
                             AuthMode.CHECK_EMAIL -> "Check your email"
+                            AuthMode.VERIFY_EMAIL -> "Verify your email"
                         },
                         style = MaterialTheme.typography.displayLarge,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -259,6 +477,11 @@ fun AuthScreen(
                             AuthMode.SIGN_UP -> "One account keeps your wardrobe on every device."
                             AuthMode.FORGOT -> "Enter your email and we'll send you a reset link."
                             AuthMode.CHECK_EMAIL -> "We sent a password reset link to ${email.trim()}."
+                            AuthMode.VERIFY_EMAIL -> if (!useLinkFallback && OtpClient.isConfigured) {
+                                "Enter the 6-digit code sent to ${email.trim()}."
+                            } else {
+                                "Confirm ${email.trim()} to finish creating your account."
+                            }
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedForeground,
@@ -291,6 +514,35 @@ fun AuthScreen(
                             text = errorMessage.orEmpty(),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.accentForeground,
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = infoBanner != null && errorMessage == null) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MarkEmailRead,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = infoBanner.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -336,6 +588,199 @@ fun AuthScreen(
                         .height(56.dp),
                 ) {
                     Text("Back to sign in", style = MaterialTheme.typography.titleSmall)
+                }
+            } else if (mode == AuthMode.VERIFY_EMAIL) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (OtpClient.isConfigured && !useLinkFallback) {
+                        OtpCodeInput(
+                            value = otpCode,
+                            onValueChange = {
+                                otpCode = it
+                                errorMessage = null
+                            },
+                            onComplete = { verifyOtpCode() },
+                            enabled = !isBusy,
+                            isError = errorMessage != null,
+                        )
+
+                        Button(
+                            onClick = { verifyOtpCode() },
+                            enabled = !isBusy && otpCode.length == 6,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.coral,
+                                contentColor = colors.coralForeground,
+                                disabledContainerColor = colors.coral.copy(alpha = 0.45f),
+                                disabledContentColor = colors.coralForeground.copy(alpha = 0.8f),
+                            ),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("otp_verify_button"),
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = colors.coralForeground,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Verifying…", style = MaterialTheme.typography.titleSmall)
+                            } else {
+                                Text("Verify & continue", style = MaterialTheme.typography.titleSmall)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            TextButton(
+                                onClick = { sendOtpCode(isResend = true) },
+                                enabled = !isBusy && resendCooldownSec == 0,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("otp_resend_button"),
+                            ) {
+                                Text(
+                                    text = if (resendCooldownSec > 0) {
+                                        "Resend code in ${resendCooldownSec}s"
+                                    } else {
+                                        "Resend code"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (resendCooldownSec > 0) colors.mutedForeground else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = {
+                                useLinkFallback = true
+                                errorMessage = null
+                                infoBanner = null
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .height(48.dp),
+                        ) {
+                            Text(
+                                text = "Use a verification link instead",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.mutedForeground,
+                            )
+                        }
+                    } else {
+                        if (!OtpClient.isConfigured) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp),
+                                color = colors.card,
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Text(
+                                    text = "We'll email you a link to verify your account. Open it on this phone, then come back here.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.mutedForeground,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                if (linkSent) checkVerificationLinkStatus() else sendVerificationLink()
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.coral,
+                                contentColor = colors.coralForeground,
+                            ),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("email_link_primary_button"),
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = colors.coralForeground,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Checking…", style = MaterialTheme.typography.titleSmall)
+                            } else {
+                                Text(
+                                    text = if (linkSent) "I've verified — continue" else "Send verification link",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            }
+                        }
+
+                        if (linkSent) {
+                            TextButton(
+                                onClick = { sendVerificationLink() },
+                                enabled = !isBusy && resendCooldownSec == 0,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .height(48.dp),
+                            ) {
+                                Text(
+                                    text = if (resendCooldownSec > 0) {
+                                        "Resend link in ${resendCooldownSec}s"
+                                    } else {
+                                        "Resend verification link"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (resendCooldownSec > 0) colors.mutedForeground else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        if (OtpClient.isConfigured) {
+                            TextButton(
+                                onClick = {
+                                    useLinkFallback = false
+                                    errorMessage = null
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .height(48.dp),
+                            ) {
+                                Text(
+                                    text = "Back to 6-digit code",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            otpCode = ""
+                            otpAutoSentForEmail = null
+                            errorMessage = null
+                            infoBanner = null
+                            linkSent = false
+                            mode = AuthMode.SIGN_IN
+                            onSignOutPending()
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .height(48.dp)
+                            .testTag("otp_change_email_button"),
+                    ) {
+                        Text(
+                            text = "Use a different email",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedForeground,
+                        )
+                    }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -383,7 +828,10 @@ fun AuthScreen(
                             onValueChange = {
                                 email = it
                                 errorMessage = null
+                                emailError = null
                             },
+                            isError = emailError != null,
+                            supportingText = emailError?.let { msg -> { Text(msg) } },
                             placeholder = {
                                 Text("you@example.com", color = colors.mutedForeground)
                             },
@@ -400,6 +848,7 @@ fun AuthScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(emailFocus)
                                 .testTag("auth_email_input"),
                         )
                     }
@@ -416,7 +865,10 @@ fun AuthScreen(
                                 onValueChange = {
                                     password = it
                                     errorMessage = null
+                                    passwordError = null
                                 },
+                                isError = passwordError != null,
+                                supportingText = passwordError?.let { msg -> { Text(msg) } },
                                 placeholder = {
                                     Text("At least 6 characters", color = colors.mutedForeground)
                                 },
@@ -457,6 +909,7 @@ fun AuthScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .focusRequester(passwordFocus)
                                     .onFocusChanged { passwordFocused = it.isFocused }
                                     .testTag("auth_password_input"),
                             )
@@ -501,7 +954,7 @@ fun AuthScreen(
                                     AuthMode.SIGN_IN -> "Sign in"
                                     AuthMode.SIGN_UP -> "Create account"
                                     AuthMode.FORGOT -> "Send reset link"
-                                    AuthMode.CHECK_EMAIL -> ""
+                                    AuthMode.CHECK_EMAIL, AuthMode.VERIFY_EMAIL -> ""
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                             )
@@ -536,8 +989,7 @@ fun AuthScreen(
                         onClick = {
                             mode = when (mode) {
                                 AuthMode.SIGN_IN -> AuthMode.SIGN_UP
-                                AuthMode.SIGN_UP, AuthMode.FORGOT -> AuthMode.SIGN_IN
-                                AuthMode.CHECK_EMAIL -> AuthMode.SIGN_IN
+                                AuthMode.SIGN_UP, AuthMode.FORGOT, AuthMode.CHECK_EMAIL, AuthMode.VERIFY_EMAIL -> AuthMode.SIGN_IN
                             }
                             errorMessage = null
                             passwordFocused = false
@@ -550,7 +1002,7 @@ fun AuthScreen(
                             text = when (mode) {
                                 AuthMode.SIGN_IN -> "New here? Create an account"
                                 AuthMode.SIGN_UP -> "Already have an account? Sign in"
-                                AuthMode.FORGOT, AuthMode.CHECK_EMAIL -> "Back to sign in"
+                                AuthMode.FORGOT, AuthMode.CHECK_EMAIL, AuthMode.VERIFY_EMAIL -> "Back to sign in"
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,

@@ -9,7 +9,6 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
@@ -37,8 +36,6 @@ import javax.net.ssl.SSLException
 private const val TAG = "AiStylistService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val OPTIONAL_STUDIO_MODEL = "gemini-nano-banana-2.1"
-private const val OPTIONAL_STUDIO_FALLBACK_MODEL = "gemini-3.1-flash-lite-image"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val CUTOUT_TIMEOUT_MS = 60_000L
@@ -187,24 +184,6 @@ class AiStylistService(
     private val primaryDetectModel by lazy { buildDetectModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
     private val fallbackDetectModel by lazy { buildDetectModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
 
-    // Optional paid Blaze-only studio render models (never called unless user opts in via Profile -> Advanced)
-    private val optionalStudioModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = OPTIONAL_STUDIO_MODEL,
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
-            },
-        )
-    }
-
-    private val optionalStudioFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = OPTIONAL_STUDIO_FALLBACK_MODEL,
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
-            },
-        )
-    }
 
     private fun buildStylistModel(
         modelName: String,
@@ -397,7 +376,7 @@ class AiStylistService(
                 val rawSub = obj.optString("subtype").trim().lowercase()
                 val subtype = if (rawSub in SUBTYPES) rawSub else "other"
                 val name = cleanItemName(obj.optString("name"), fallback = subtype.replaceFirstChar { it.uppercase() })
-                val colour = obj.optString("colour").trim().take(30)
+                val colour = normalizeColourName(obj.optString("colour")) // QA-30
                 val rawPattern = obj.optString("pattern").trim().lowercase()
                 val pattern = if (rawPattern in PATTERNS) rawPattern else "solid"
                 val visRaw = obj.optString("visibility").trim().lowercase()
@@ -429,7 +408,8 @@ class AiStylistService(
         val title = if (pieces.size == 1) {
             pieces.first().name
         } else {
-            pieces.take(2).joinToString(" And ") { it.name }.take(80)
+            pieces.take(2).joinToString(" and ") { it.name }
+                .let { s -> if (s.length <= 80) s else s.take(79).substringBeforeLast(' ').trimEnd() + "…" } // QA-12
         }
         return PhotoDetectionResult(outfitTitle = title, people = people, pieces = pieces)
     }
@@ -442,58 +422,6 @@ class AiStylistService(
         val xmax = arr.optInt(3, 1000).coerceIn(0, 1000)
         if (ymax <= ymin + 10 || xmax <= xmin + 10) return null
         return listOf(ymin, xmin, ymax, xmax)
-    }
-
-    /**
-     * OPTIONAL paid Blaze-only studio render. NEVER called automatically or by default flow.
-     */
-    suspend fun generateOptionalStudioRender(
-        sourceBitmap: Bitmap,
-        pieceName: String,
-        category: String,
-        colour: String,
-    ): Result<Bitmap> = withContext(Dispatchers.IO) {
-        val useDarkBackdrop = shouldUseDarkStudioBackdrop(colour, pieceName, category)
-        val promptText = buildStudioGarmentPrompt(pieceName, category, colour, useDarkBackdrop)
-        val requestContent = content {
-            image(sourceBitmap)
-            text(promptText)
-        }
-        try {
-            val response = try {
-                withTimeout(CUTOUT_TIMEOUT_MS) { optionalStudioModel.generateContent(requestContent) }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                withTimeout(CUTOUT_TIMEOUT_MS) { optionalStudioFallbackModel.generateContent(requestContent) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientFailure(e)) throw e
-                withTimeout(CUTOUT_TIMEOUT_MS) { optionalStudioFallbackModel.generateContent(requestContent) }
-            }
-            val rawBitmap = response.candidates.firstOrNull()
-                ?.content?.parts?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()?.image
-                ?: return@withContext Result.failure(IllegalStateException("No studio render was returned."))
-            val transparent = ImageUtils.isolateStudioCutoutToTransparent(rawBitmap, expectDarkBackdrop = useDarkBackdrop)
-            Result.success(transparent)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Optional studio render failed [${rootCauseLabel(e)}]", e)
-            val msg = causeChain(e).mapNotNull { it.message }.joinToString(" ").lowercase()
-            val userMsg = when {
-                "billing" in msg || "blaze" in msg || "not enabled" in msg || e is QuotaExceededException ->
-                    "Studio renders require Firebase Blaze billing enabled."
-                "app check" in msg || "403" in msg ->
-                    "App Check rejected studio render. Check Firebase setup."
-                isNetworkUnreachable(e) ->
-                    "Couldn't reach the studio renderer. Check your connection."
-                else ->
-                    "Couldn't make studio render."
-            }
-            Result.failure(IllegalStateException(userMsg))
-        }
     }
 
     suspend fun suggestOutfits(
@@ -872,4 +800,28 @@ internal fun buildStudioGarmentPrompt(
         "Completely remove any person, skin, hangers, scenery, or shadows. " +
         "$backdropDesc " +
         "Center the item with generous even margin on all four sides."
+}
+
+/**
+ * QA-30: Gemini names the same colour several ways ("navy blue", "Navy", "white black", "dark").
+ * Map free-text colour names onto one short list so wardrobe filters don't split them.
+ */
+internal fun normalizeColourName(raw: String): String {
+    val s = raw.trim().lowercase()
+    if (s.isEmpty()) return ""
+    val canonical = listOf(
+        "navy" to "Navy", "black" to "Black", "white" to "White", "cream" to "Cream",
+        "off-white" to "Cream", "ivory" to "Cream", "beige" to "Beige", "khaki" to "Khaki",
+        "camel" to "Camel", "tan" to "Camel", "brown" to "Brown", "chocolate" to "Brown",
+        "grey" to "Grey", "gray" to "Grey", "charcoal" to "Grey", "silver" to "Silver",
+        "olive" to "Olive", "green" to "Green", "teal" to "Teal", "blue" to "Blue",
+        "denim" to "Blue", "maroon" to "Maroon", "burgundy" to "Maroon", "red" to "Red",
+        "pink" to "Pink", "purple" to "Purple", "lavender" to "Purple", "yellow" to "Yellow",
+        "mustard" to "Yellow", "orange" to "Orange", "gold" to "Gold",
+    )
+    // The first colour word mentioned wins, so "white black" becomes White and "navy blue" becomes Navy.
+    val hit = canonical
+        .mapNotNull { (key, name) -> Regex("\\b" + Regex.escape(key) + "\\b").find(s)?.let { it.range.first to name } }
+        .minByOrNull { it.first }
+    return hit?.second ?: raw.trim().take(30).replaceFirstChar { it.uppercase() }
 }

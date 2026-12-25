@@ -79,7 +79,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -219,7 +221,7 @@ fun WardrobeScreen(
     val context = LocalContext.current
     val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
     var showSearchBar by remember { mutableStateOf(searchQuery.isNotEmpty()) }
-    var showFilterSheet by remember { mutableStateOf(false) }
+    var showFilterSheet by rememberSaveable { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val wardrobeHazeState = rememberHazeState()
     val headerScroll = rememberHeaderScrollState(
@@ -459,6 +461,12 @@ fun WardrobeScreen(
 
             // Collapsible search field
             AnimatedVisibility(visible = showSearchBar && !isSelecting) {
+                // QA-33: focus the field (and open the keyboard) as soon as search opens.
+                val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(150)
+                    runCatching { searchFocus.requestFocus() }
+                }
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
@@ -500,13 +508,14 @@ fun WardrobeScreen(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = colors.muted,
                         unfocusedContainerColor = colors.muted,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         unfocusedBorderColor = Color.Transparent,
                     ),
                     textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+                        .focusRequester(searchFocus)
                         .testTag("wardrobe_search_input"),
                 )
             }
@@ -1583,7 +1592,10 @@ private fun WardrobeItemsContent(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 24.dp)
+                            // QA-16: keep the last line clear of the nav island and gesture bar.
+                            .navigationBarsPadding()
+                            .padding(bottom = 96.dp),
                     )
                 }
             }

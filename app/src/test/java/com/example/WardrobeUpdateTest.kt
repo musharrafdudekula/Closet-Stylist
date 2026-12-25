@@ -30,7 +30,7 @@ class WardrobeUpdateTest {
     fun tileBackgroundMatchesContrastRules() {
         assertEquals(Color(0xFF2A292C), productTileBackground(isDarkTheme = false, lightness = 0.90f))
         assertEquals(Color(0xFFEFECE7), productTileBackground(isDarkTheme = false, lightness = 0.50f))
-        assertEquals(Color(0xFF3A383C), productTileBackground(isDarkTheme = true, lightness = 0.10f))
+        assertEquals(Color(0xFF5A5760), productTileBackground(isDarkTheme = true, lightness = 0.10f))
         assertEquals(Color(0xFF232325), productTileBackground(isDarkTheme = true, lightness = 0.50f))
     }
 
@@ -187,7 +187,7 @@ class WardrobeUpdateTest {
         """.trimIndent()
 
         val result = AiStylistService().parseDetectionJson(rawJson, setOf("existing_1"))
-        assertEquals("White Linen Shirt And Light Blue Jeans", result.outfitTitle)
+        assertEquals("White Linen Shirt and Light Blue Jeans", result.outfitTitle)
         assertEquals(1, result.people.size)
         assertEquals(2, result.pieces.size)
         assertEquals("existing_1", result.pieces[0].matchId)

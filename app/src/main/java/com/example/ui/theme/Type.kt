@@ -81,7 +81,7 @@ val ClosetTypography = Typography(
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 13.75.sp,
+        fontSize = 12.sp /* QA-14: 12 sp minimum */,
+        lineHeight = 16.sp,
     ),
 )

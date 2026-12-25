@@ -37,6 +37,9 @@ class NudgeWorker(
         val user = Firebase.auth.currentUser ?: return Result.success()
         val settings = settingsStore.read()
 
+        // QA-18: book tomorrow's nudge before doing anything else, whatever this run decides.
+        if (!isTest) NudgeScheduler.scheduleNextFromWorker(applicationContext, settings)
+
         if (!isTest) {
             if (!settings.nudgesEnabled) return Result.success()
             val nowCal = Calendar.getInstance()
@@ -330,7 +333,7 @@ class NudgeWorker(
     ) {
         val (safeTitle, safeBody) = NudgePhraseBank.enforceLimits(title, body)
         val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(NotificationChannels.EXTRA_TARGET_TYPE, targetType)
             when (targetType) {
                 NotificationChannels.TARGET_ITEM -> putExtra(NotificationChannels.EXTRA_ITEM_ID, targetId)
@@ -345,7 +348,7 @@ class NudgeWorker(
         )
 
         val styleMeIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(NotificationChannels.EXTRA_TARGET_TYPE, NotificationChannels.TARGET_TODAY)
         }
         val styleMePending = PendingIntent.getActivity(

@@ -65,6 +65,8 @@ object SeasonalFrostConfig {
     const val MIN_INTERVAL_MS: Long = 3 * 60_000L
     const val MAX_INTERVAL_MS: Long = 7 * 60_000L
     const val MAX_MOMENTS_PER_SESSION: Int = 6
+    /** Pause between back-to-back screensaver scenes while the user stays idle. */
+    const val SCREENSAVER_GAP_MS: Long = 1_200L
     const val EARLY_THAW_DURATION_SEC: Float = 0.40f
 }
 

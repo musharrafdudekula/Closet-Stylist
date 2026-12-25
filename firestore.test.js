@@ -279,6 +279,6 @@ test("Per-user daily usage counters enforce monotonic +1 increments, caps, and e
   await assertSucceeds(bobUsage.update({ style: 2, tag: 0, updatedAt: new Date(Date.now() - 1500) }));
   await assertSucceeds(bobUsage.update({ style: 3, tag: 0, updatedAt: new Date(Date.now() - 1000) }));
 
-  // Owner can delete old usage docs
-  await assertSucceeds(aliceUsage.delete());
+  // QA-05: today's usage doc (written just now) can't be deleted to reset the counter
+  await assertFails(aliceUsage.delete());
 });

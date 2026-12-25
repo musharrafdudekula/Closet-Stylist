@@ -3,9 +3,7 @@ package com.example.notifications
 import android.content.Context
 import android.util.Log
 import androidx.work.Data
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.firebase.Firebase
 import com.google.firebase.messaging.messaging
@@ -23,22 +21,39 @@ object NudgeScheduler {
             return
         }
 
-        val initialDelayMs = NudgePhraseBank.computeInitialDelayMillis(
+        enqueueNext(context, settings, androidx.work.ExistingWorkPolicy.REPLACE)
+    }
+
+    /**
+     * QA-18: called by [NudgeWorker] at the start of each scheduled run. A 24-hour periodic job
+     * drifts later every day under Doze, so each run books the next one for the chosen clock time.
+     * APPEND_OR_REPLACE waits for the running job instead of cancelling it.
+     */
+    fun scheduleNextFromWorker(context: Context, settings: NotificationSettings) {
+        if (!settings.nudgesEnabled) return
+        enqueueNext(context, settings, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    private fun enqueueNext(
+        context: Context,
+        settings: NotificationSettings,
+        policy: androidx.work.ExistingWorkPolicy,
+    ) {
+        var delayMs = NudgePhraseBank.computeInitialDelayMillis(
             nowMillis = System.currentTimeMillis(),
             targetHour = settings.hour,
             targetMinute = settings.minute,
         )
+        // Never book a run for "right now" again from inside the run itself.
+        if (delayMs < 60_000L) delayMs += TimeUnit.DAYS.toMillis(1)
 
-        val request = PeriodicWorkRequestBuilder<NudgeWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+        val request = OneTimeWorkRequestBuilder<NudgeWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setInputData(Data.Builder().putBoolean(KEY_IS_TEST, false).build())
             .build()
 
-        workManager.enqueueUniquePeriodicWork(
-            UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request,
-        )
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(UNIQUE_WORK_NAME, policy, request)
     }
 
     fun cancelPeriodic(context: Context) {
@@ -52,26 +67,41 @@ object NudgeScheduler {
         WorkManager.getInstance(context.applicationContext).enqueue(request)
     }
 
+    // QA-38: remember the last topic state we synced and when a sync last failed, so an app
+    // resume doesn't re-subscribe every time (and a device without Play services backs off).
+    @Volatile private var lastSyncedState: Pair<Boolean, Boolean>? = null
+    @Volatile private var lastFailureAtMs: Long = 0L
+    private const val FAILURE_BACKOFF_MS = 30 * 60_000L
+
     fun syncFcmTopics(signedIn: Boolean, trendsEnabled: Boolean) {
+        val state = signedIn to trendsEnabled
+        val now = System.currentTimeMillis()
+        if (state == lastSyncedState) return
+        if (now - lastFailureAtMs < FAILURE_BACKOFF_MS) return
+        lastSyncedState = state
+        val markFailed: (Exception) -> Unit = {
+            lastSyncedState = null
+            lastFailureAtMs = System.currentTimeMillis()
+        }
         runCatching {
             val messaging = Firebase.messaging
             if (!signedIn) {
                 messaging.unsubscribeFromTopic(NotificationChannels.TOPIC_ALL_USERS)
-                    .addOnFailureListener { Log.w(TAG, "Unsubscribe all_users failed: ${it.message}") }
+                    .addOnFailureListener { Log.w(TAG, "Unsubscribe all_users failed: ${it.message}"); markFailed(it) }
                 messaging.unsubscribeFromTopic(NotificationChannels.TOPIC_TRENDS)
-                    .addOnFailureListener { Log.w(TAG, "Unsubscribe trends failed: ${it.message}") }
+                    .addOnFailureListener { Log.w(TAG, "Unsubscribe trends failed: ${it.message}"); markFailed(it) }
                 return
             }
 
             messaging.subscribeToTopic(NotificationChannels.TOPIC_ALL_USERS)
-                .addOnFailureListener { Log.w(TAG, "Subscribe all_users failed: ${it.message}") }
+                .addOnFailureListener { Log.w(TAG, "Subscribe all_users failed: ${it.message}"); markFailed(it) }
 
             if (trendsEnabled) {
                 messaging.subscribeToTopic(NotificationChannels.TOPIC_TRENDS)
-                    .addOnFailureListener { Log.w(TAG, "Subscribe trends failed: ${it.message}") }
+                    .addOnFailureListener { Log.w(TAG, "Subscribe trends failed: ${it.message}"); markFailed(it) }
             } else {
                 messaging.unsubscribeFromTopic(NotificationChannels.TOPIC_TRENDS)
-                    .addOnFailureListener { Log.w(TAG, "Unsubscribe trends failed: ${it.message}") }
+                    .addOnFailureListener { Log.w(TAG, "Unsubscribe trends failed: ${it.message}"); markFailed(it) }
             }
         }.onFailure {
             Log.w(TAG, "FCM topic sync skipped: ${it.message}")

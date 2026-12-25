@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AppTab
 import com.example.data.ClosetRepository
 import com.example.data.GeneratedOutfit
+import com.example.data.OtpClient
 import com.example.data.SavedLook
 import com.example.data.StylistMeta
 import com.example.data.ToastType
@@ -62,6 +64,7 @@ import com.example.data.WardrobeSection
 import com.example.data.changeUserPassword
 import com.example.data.configureAppCheck
 import com.example.data.isEmailPasswordUser
+import com.example.data.needsEmailVerification
 import com.example.data.requestEmailChange
 import com.example.data.signOutUser
 import com.example.notifications.NotificationChannels
@@ -108,6 +111,14 @@ private data class NotificationRouteRequest(
     val nonce: Long = System.currentTimeMillis(),
 )
 
+private fun stripNotificationExtras(intent: Intent?) {
+    intent ?: return
+    intent.removeExtra(NotificationChannels.EXTRA_TARGET_TYPE)
+    intent.removeExtra(NotificationChannels.EXTRA_ITEM_ID)
+    intent.removeExtra(NotificationChannels.EXTRA_LOOK_ID)
+    intent.removeExtra(NotificationChannels.EXTRA_SCREEN)
+}
+
 private fun extractNotificationRoute(intent: Intent?): NotificationRouteRequest? {
     intent ?: return null
     val targetType = intent.getStringExtra(NotificationChannels.EXTRA_TARGET_TYPE)
@@ -136,7 +147,10 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         NotificationChannels.ensureChannels(this)
         launchIntentData = intent?.data
-        notificationRoute = extractNotificationRoute(intent)
+        // Only route a notification on a fresh launch. After rotation or other configuration
+        // changes the activity keeps the same intent, which used to replay the deep link (QA-21).
+        notificationRoute = if (savedInstanceState == null) extractNotificationRoute(intent) else null
+        stripNotificationExtras(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
@@ -176,6 +190,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         intent.data?.let { launchIntentData = it }
         extractNotificationRoute(intent)?.let { notificationRoute = it }
+        stripNotificationExtras(intent)
     }
 }
 
@@ -188,18 +203,61 @@ private fun ClosetAppRoot(
     onRegisterFrostController: (IslandFrostController?) -> Unit = {},
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var serverOtpVerifiedUid by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
+            if (auth.currentUser == null) {
+                serverOtpVerifiedUid = null
+            }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    val requiresVerification = user != null &&
+        needsEmailVerification(user) &&
+        serverOtpVerifiedUid != user.uid
+
+    // If the OTP Worker is configured and Firebase emailVerified isn't updated yet (Mode B),
+    // verify the account's status with the Worker on startup.
+    LaunchedEffect(user?.uid, requiresVerification) {
+        val uid = user?.uid ?: return@LaunchedEffect
+        if (requiresVerification && OtpClient.isConfigured) {
+            val verified = OtpClient.checkVerifiedStatus().getOrDefault(false)
+            if (verified) {
+                serverOtpVerifiedUid = uid
+            }
+        }
+    }
+
+    if (user == null || requiresVerification) {
+        AuthScreen(
+            pendingVerificationEmail = if (requiresVerification) user?.email else null,
+            onAuthSuccess = {
+                val refreshed = Firebase.auth.currentUser
+                currentUser = refreshed
+                if (refreshed != null && !needsEmailVerification(refreshed)) {
+                    serverOtpVerifiedUid = refreshed.uid
+                }
+            },
+            onEmailVerified = {
+                val refreshed = Firebase.auth.currentUser
+                serverOtpVerifiedUid = refreshed?.uid
+                currentUser = refreshed
+            },
+            onSignOutPending = {
+                signOutUser(credentialManager, scope) {
+                    serverOtpVerifiedUid = null
+                    currentUser = null
+                }
+            },
+        )
     } else {
         key(user.uid) {
             ClosetAppShell(
@@ -245,10 +303,10 @@ private fun ClosetAppShell(
         initialValue = null,
     )
     val notificationSettings = notificationSettingsOrNull ?: NotificationSettings()
-    var notificationPermissionDenied by remember { mutableStateOf(false) }
-    var showNotifExplanationDialog by remember { mutableStateOf(false) }
+    var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
+    var showNotifExplanationDialog by rememberSaveable { mutableStateOf(false) }
     var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var sawLoadedEmptyWardrobe by remember { mutableStateOf(false) }
+    var sawLoadedEmptyWardrobe by rememberSaveable { mutableStateOf(false) }
 
     val vm: ClosetViewModel = viewModel(
         key = uid,
@@ -312,7 +370,7 @@ private fun ClosetAppShell(
     val styleRemaining = remember(usageLimits, todayUsage) { vm.styleRemaining(usageLimits, todayUsage) }
     val tagRemaining = remember(usageLimits, todayUsage) { vm.tagRemaining(usageLimits, todayUsage) }
     val resetTimeLabel = remember(todayUsage) { vm.resetTimeLabel() }
-    var navBarVisible by remember { mutableStateOf(true) }
+    var navBarVisible by rememberSaveable { mutableStateOf(true) }
     val uiPrefs = remember(context) {
         context.getSharedPreferences("closet_ui_prefs", android.content.Context.MODE_PRIVATE)
     }
@@ -348,22 +406,22 @@ private fun ClosetAppShell(
     }
 
     // Sheet & full-screen route states
-    var showAddSheet by remember { mutableStateOf(false) }
-    var showVoiceSheet by remember { mutableStateOf(false) }
-    var showCreateOutfitSheet by remember { mutableStateOf(false) }
-    var selectedItemId by remember { mutableStateOf<String?>(null) }
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    var showVoiceSheet by rememberSaveable { mutableStateOf(false) }
+    var showCreateOutfitSheet by rememberSaveable { mutableStateOf(false) }
+    var selectedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var outfitDetail by remember { mutableStateOf<OutfitDetailTarget?>(null) }
     var lookToDelete by remember { mutableStateOf<SavedLook?>(null) }
     var deletingLookBusy by remember { mutableStateOf(false) }
-    var pendingBulkDeleteItems by remember { mutableStateOf(false) }
-    var pendingBulkDeleteLooks by remember { mutableStateOf(false) }
+    var pendingBulkDeleteItems by rememberSaveable { mutableStateOf(false) }
+    var pendingBulkDeleteLooks by rememberSaveable { mutableStateOf(false) }
     var outfitToConfirmUnsave by remember { mutableStateOf<GeneratedOutfit?>(null) }
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
-    var showDeleteAccountSheet by remember { mutableStateOf(false) }
+    var showDeleteAccountSheet by rememberSaveable { mutableStateOf(false) }
     var deletingAccountBusy by remember { mutableStateOf(false) }
-    var showChangeEmailSheet by remember { mutableStateOf(false) }
+    var showChangeEmailSheet by rememberSaveable { mutableStateOf(false) }
     var changingEmailBusy by remember { mutableStateOf(false) }
-    var showChangePasswordSheet by remember { mutableStateOf(false) }
+    var showChangePasswordSheet by rememberSaveable { mutableStateOf(false) }
     var changingPasswordBusy by remember { mutableStateOf(false) }
     val hasEmailAuth = remember(uid) { isEmailPasswordUser() }
 
@@ -562,6 +620,7 @@ private fun ClosetAppShell(
                 when (tab) {
                     AppTab.TODAY -> TodayScreen(
                         nickname = (profileState as? UiState.Success)?.data?.nickname.orEmpty(),
+                        isOnline = isOnline,
                         items = itemsList,
                         savedLooks = looksList,
                         itemsLoaded = itemsState is UiState.Success,
@@ -822,6 +881,8 @@ private fun ClosetAppShell(
                 holidayAnimationsEnabled = holidayAnimationsEnabled && selectedItem == null && !anySheetOpen && !isSelecting,
                 onSelectTab = { tab ->
                     navBarVisible = true
+                    // QA-39: switching tabs closes an open item page instead of leaving it on top.
+                    selectedItemId = null
                     if (tab == AppTab.WARDROBE) {
                         vm.setWardrobeSection(WardrobeSection.ITEMS)
                     }
@@ -909,6 +970,7 @@ private fun ClosetAppShell(
             items = itemsList,
             styleNotes = currentProfileData?.styleNotes.orEmpty(),
             onDismiss = { showVoiceSheet = false },
+            onBeforeStart = { vm.reserveVoiceSession() },
         )
     }
 

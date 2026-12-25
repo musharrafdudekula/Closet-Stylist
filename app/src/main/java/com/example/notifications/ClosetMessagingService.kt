@@ -38,7 +38,7 @@ class ClosetMessagingService : FirebaseMessagingService() {
             ((System.currentTimeMillis() % 500).toInt())
 
         val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(NotificationChannels.EXTRA_SCREEN, screen)
         }
         val pendingIntent = PendingIntent.getActivity(

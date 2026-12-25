@@ -144,6 +144,8 @@ fun TodayScreen(
     boopLine: String?,
     scrollToResultsTick: Int,
     navBarVisible: Boolean = true,
+    // QA-34: when offline, Style me is disabled with a clear label instead of doing nothing.
+    isOnline: Boolean = true,
     anySheetOpen: Boolean = false,
     imageCache: LocalImageCache,
     loadImageDoc: suspend (String) -> ItemImage?,
@@ -439,7 +441,7 @@ fun TodayScreen(
                                             } else Modifier,
                                         )
                                         .clip(CircleShape)
-                                        .background(if (selected) colors.card else Color.Transparent)
+                                        .background(if (selected) colors.coral.copy(alpha = 0.22f) else Color.Transparent) // QA-36
                                         .clickable(role = Role.Button, onClick = { onToggleWeather(w.label) })
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
@@ -468,7 +470,9 @@ fun TodayScreen(
                 }
 
                 // 4b. Your favorites horizontal carousel (hidden when 0 favorites)
-                if (favoriteLooks.isNotEmpty()) {
+                // QA-29: don't insert this row while results are on screen; starring a look used
+                // to push the whole page down under the user's finger.
+                if (favoriteLooks.isNotEmpty() && outfits.isEmpty() && !isLoading) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier
@@ -510,7 +514,8 @@ fun TodayScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(120.dp)
-                                        .clip(RoundedCornerShape(20.dp))
+                                        // QA-27: small radius so the rounded corner no longer clips the title.
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable(role = Role.Button) { onOpenFavoriteLook(look) },
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -527,6 +532,7 @@ fun TodayScreen(
                                         color = MaterialTheme.colorScheme.onBackground,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
                                     )
                                 }
                             }
@@ -585,7 +591,7 @@ fun TodayScreen(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = colors.card,
                                     unfocusedContainerColor = colors.card,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                                     unfocusedBorderColor = colors.inputBorder,
                                 ),
                                 textStyle = MaterialTheme.typography.bodyLarge,
@@ -731,6 +737,16 @@ fun TodayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                // QA-28: fade content out behind the floating button so text doesn't show
+                // through above and below it.
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.35f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        1f to MaterialTheme.colorScheme.background,
+                    ),
+                )
+                .padding(top = 28.dp)
                 .navigationBarsPadding()
                 .padding(bottom = ctaBottomPadding, start = 20.dp, end = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -744,7 +760,7 @@ fun TodayScreen(
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
             }
-            val buttonDisabled = isLoading || styleLimitReached || sharedDailyLimitMessage != null
+            val buttonDisabled = isLoading || styleLimitReached || sharedDailyLimitMessage != null || !isOnline
             Button(
                 onClick = onStyleMe,
                 enabled = !buttonDisabled,
@@ -789,7 +805,11 @@ fun TodayScreen(
                         MascotGlyph(size = 22.dp, tint = colors.coralForeground)
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (outfits.isNotEmpty()) "Style me again" else "Style me",
+                            text = when {
+                    !isOnline -> "You're offline"
+                    outfits.isNotEmpty() -> "Style me again"
+                    else -> "Style me"
+                },
                             style = MaterialTheme.typography.titleSmall.copy(fontSize = 17.sp),
                         )
                     }

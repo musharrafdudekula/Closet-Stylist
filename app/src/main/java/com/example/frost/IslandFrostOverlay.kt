@@ -173,7 +173,7 @@ fun IslandFrostOverlay(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Automatic seasonal scheduler (Dec 15 – Jan 6, max 6 per session, strictly after 3 min of inactivity)
+    // Automatic seasonal screensaver (Dec 15 – Jan 6): starts after 3 min of inactivity and runs until the next touch
     LaunchedEffect(holidayAnimationsEnabled, isForeground) {
         if (!holidayAnimationsEnabled || !isForeground) {
             controller.reset()
@@ -186,7 +186,8 @@ fun IslandFrostOverlay(
         var waitReferenceMs = controller.lastInteractionMs
         var nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
 
-        while (controller.sessionPlayCount < SeasonalFrostConfig.MAX_MOMENTS_PER_SESSION) {
+        // Screensaver: once idle, scenes keep playing back to back until the user touches the screen
+        while (true) {
             if (controller.lastInteractionTick != lastHandledInteractionTick) {
                 lastHandledInteractionTick = controller.lastInteractionTick
                 waitReferenceMs = controller.lastInteractionMs
@@ -208,9 +209,9 @@ fun IslandFrostOverlay(
                 while (controller.phase != FrostPhase.IDLE) {
                     delay(250L)
                 }
-                // Wait 3–7 min from the end of this scene if still inactive; any interaction resets to 3 min
+                // Still idle: start the next scene after a short pause. Any touch resets the wait to 3 min
                 waitReferenceMs = controller.currentTimeMs()
-                nextWaitMs = controller.nextIntervalMs()
+                nextWaitMs = SeasonalFrostConfig.SCREENSAVER_GAP_MS
             } else {
                 delay(500L)
             }
@@ -226,7 +227,7 @@ fun IslandFrostOverlay(
     }
 
     // Frame-accurate loop driven strictly by withFrameNanos ONLY while active
-    LaunchedEffect(controller.activePlan, controller.phase) {
+    LaunchedEffect(controller.activePlan) {
         val plan = controller.activePlan ?: return@LaunchedEffect
         if (controller.phase == FrostPhase.IDLE) return@LaunchedEffect
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -614,6 +615,8 @@ fun ScreenScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(screenHazeState)
+                // QA-25: shrink the scroll area above the keyboard so focused fields stay visible.
+                .imePadding()
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .navigationBarsPadding()
@@ -684,8 +687,10 @@ fun OfflineBanner(isOnline: Boolean, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Offline · Browsing saved copies. Styling and changes need internet.",
+                // QA-34: one short line, so the banner covers less of the screen heading.
+                text = "You're offline · showing saved copies",
                 style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
                 color = colors.accentForeground,
                 textAlign = TextAlign.Center,
             )
@@ -774,4 +779,39 @@ fun ClosetToastHost(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// QA-23: runtime-permission helpers shared by the camera and microphone flows.
+// ---------------------------------------------------------------------------------------------
+
+/** Walks the ContextWrapper chain to the hosting Activity, if any. */
+fun android.content.Context.findHostActivity(): android.app.Activity? {
+    var ctx: android.content.Context? = this
+    while (ctx is android.content.ContextWrapper) {
+        if (ctx is android.app.Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+/**
+ * True when [permission] is denied and Android will no longer show its prompt
+ * ("Don't allow" twice, or "Don't ask again"). Only meaningful right after a denial.
+ */
+fun isPermissionPermanentlyDenied(context: android.content.Context, permission: String): Boolean {
+    val activity = context.findHostActivity() ?: return false
+    val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    return !granted &&
+        !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+}
+
+/** Opens this app's page in system Settings so the user can turn a permission back on. */
+fun openAppPermissionSettings(context: android.content.Context) {
+    val intent = android.content.Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package", context.packageName, null),
+    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
 }

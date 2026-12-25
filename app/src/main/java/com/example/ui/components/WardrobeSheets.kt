@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,8 +83,8 @@ fun CreateOutfitSheet(
 ) {
     val colors = ClosetTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("") }
-    var occasion by remember { mutableStateOf("Casual day out") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var occasion by rememberSaveable { mutableStateOf("Casual day out") }
     val selectedIds = remember { mutableStateListOf<String>() }
 
     ModalBottomSheet(
@@ -96,12 +97,18 @@ fun CreateOutfitSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // QA-24: only the form and piece grid scroll; the Save button stays pinned below them.
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             Text(
                 text = "Create outfit",
                 style = MaterialTheme.typography.titleLarge,
@@ -132,7 +139,7 @@ fun CreateOutfitSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.card,
                     unfocusedContainerColor = colors.card,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                     unfocusedBorderColor = colors.inputBorder,
                 ),
                 textStyle = MaterialTheme.typography.bodyLarge,
@@ -165,7 +172,7 @@ fun CreateOutfitSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Select pieces (${selectedIds.size})",
+                    text = "Select pieces (${selectedIds.size} of up to 12)",
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.mutedForeground,
                 )
@@ -226,9 +233,12 @@ fun CreateOutfitSheet(
                 }
             }
 
-            val autoTitle = remember(title, previewItems) {
+            }
+
+            val autoTitle = remember(title, selectedIds.toList(), items) {
                 title.trim().ifBlank {
-                    previewItems.take(2).joinToString(" And ") { it.name }.take(80)
+                    selectedIds.mapNotNull { id -> items.firstOrNull { it.id == id } }.take(2).joinToString(" and ") { it.name }
+                .let { s -> if (s.length <= 80) s else s.take(79).substringBeforeLast(' ').trimEnd() + "…" } // QA-12
                 }
             }
             val canSave = selectedIds.size >= 2

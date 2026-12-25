@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,7 +115,7 @@ fun ItemForm(
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = colors.card,
         unfocusedContainerColor = colors.card,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
         unfocusedBorderColor = colors.inputBorder,
         cursorColor = MaterialTheme.colorScheme.primary,
     )
@@ -840,7 +841,7 @@ fun EditProfileSheet(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                         unfocusedBorderColor = colors.inputBorder,
                     ),
                     textStyle = MaterialTheme.typography.bodyLarge,
@@ -886,7 +887,7 @@ fun DeleteAccountSheet(
     onConfirmDelete: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    var confirmText by remember { mutableStateOf("") }
+    var confirmText by rememberSaveable { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !(isBusy && target == SheetValue.Hidden) },
@@ -991,7 +992,7 @@ fun ChangeEmailSheet(
     onSubmit: (String) -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    var newEmail by remember { mutableStateOf("") }
+    var newEmail by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = { if (!isBusy) onDismiss() },
@@ -1035,7 +1036,7 @@ fun ChangeEmailSheet(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.background,
                         unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
                         unfocusedBorderColor = colors.inputBorder,
                     ),
                     modifier = Modifier.fillMaxWidth(),
@@ -1075,13 +1076,13 @@ fun ChangePasswordSheet(
     val colors = ClosetTheme.colors
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
-    var showCurrent by remember { mutableStateOf(false) }
-    var showNew by remember { mutableStateOf(false) }
+    var showCurrent by rememberSaveable { mutableStateOf(false) }
+    var showNew by rememberSaveable { mutableStateOf(false) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = MaterialTheme.colorScheme.background,
         unfocusedContainerColor = MaterialTheme.colorScheme.background,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
         unfocusedBorderColor = colors.inputBorder,
     )
 
