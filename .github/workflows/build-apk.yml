@@ -33,6 +33,17 @@ jobs:
           # Gradle downloads the exact Android platform it needs once licences are accepted
           "$SDKMANAGER" --list 2>/dev/null | grep "platforms;android-3" || true
 
+      - name: Add the Firebase config
+        # google-services.json is not in the repo. Store its contents in the GOOGLE_SERVICES_JSON secret.
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Add a repository secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json"
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
       - name: Create the debug signing key
         run: keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
