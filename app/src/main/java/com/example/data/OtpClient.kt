@@ -45,8 +45,14 @@ object OtpClient {
     const val WORKER_URL = "https://closet-otp.musharrafdudekula1.workers.dev"
 
     /** True only when [WORKER_URL] has been replaced with a real deployed HTTPS Worker URL. */
+    /**
+     * 6-digit code emails need a domain verified in Resend. Until then the app uses Firebase's
+     * free email verification link. Set to true once OTP_FROM_EMAIL uses your own domain.
+     */
+    const val CODE_EMAILS_ENABLED = false
+
     val isConfigured: Boolean
-        get() = isConfiguredWorkerUrl(WORKER_URL)
+        get() = CODE_EMAILS_ENABLED && isConfiguredWorkerUrl(WORKER_URL)
 
     internal fun isConfiguredWorkerUrl(url: String): Boolean =
         url.startsWith("https://") && !url.contains("YOUR-SUBDOMAIN", ignoreCase = true)
