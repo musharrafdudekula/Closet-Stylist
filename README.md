@@ -21,6 +21,7 @@
 ## Table of Contents
 
 - [Overview](#overview)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [How It Works](#how-it-works)
 - [Installation & Setup](#installation--setup)
@@ -37,6 +38,10 @@ Most of us own plenty of clothes but still stand in front of the wardrobe thinki
 
 > [!IMPORTANT]
 > Closet Stylist runs entirely on free tiers. AI requests come out of shared daily quotas, so every account has a daily limit. Limits reset at midnight Pacific time for Gemini and 00:00 UTC for Cloudflare.
+
+## Screenshots
+
+<img src="https://github.com/user-attachments/assets/1211c7f5-b68d-4410-b346-8d3584e7d07b" alt="Closet Stylist screens: Today, Wardrobe, Outfits, Item details, Talk to Momo and Profile" width="100%">
 
 ## Features
 
