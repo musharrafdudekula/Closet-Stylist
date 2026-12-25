@@ -1,150 +1,221 @@
 <div align="center">
 
-# 👗 Closet Stylist
+<img src="docs/images/banner.svg" alt="Closet Stylist" width="100%">
 
-**Your personal AI stylist, built from the clothes you already own.**
+**A personal AI stylist for Android that builds outfits from the clothes you already own.**
 
-Snap your clothes, get clean mannequin-style wardrobe images, and let AI put together outfits for any occasion.
+[Download](https://github.com/musharrafdudekula/Closet-Stylist/releases/latest) · [Release notes](https://github.com/musharrafdudekula/Closet-Stylist/releases) · [Report a bug](https://github.com/musharrafdudekula/Closet-Stylist/issues)
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
 ![Firebase](https://img.shields.io/badge/Firebase-DD2C00?style=for-the-badge&logo=firebase&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white)
-![Cloudflare Workers](https://img.shields.io/badge/Cloudflare%20Workers%20AI-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
+![Cloudflare Workers AI](https://img.shields.io/badge/Cloudflare%20Workers%20AI-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 
 ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=flat-square&logo=android&logoColor=white)
-![Cost](https://img.shields.io/badge/Cost-%E2%82%B90%20%C2%B7%20free%20tiers%20only-success?style=flat-square)
-![Version](https://img.shields.io/badge/version-1.0-blue?style=flat-square)
+![Version](https://img.shields.io/github/v/release/musharrafdudekula/Closet-Stylist?style=flat-square&label=version)
+![Cost](https://img.shields.io/badge/cost-free%20tiers%20only-success?style=flat-square)
 
 </div>
 
----
+## Table of Contents
 
-## ✨ Why Closet Stylist?
+- [Overview](#overview)
+- [Features](#features)
+- [How It Works](#how-it-works)
+- [Installation & Setup](#installation--setup)
+- [Free Tier Limits](#free-tier-limits)
+- [Tech Stack](#tech-stack)
+- [Support the Project](#support-the-project)
+- [Contributors](#contributors)
+- [Special Thanks](#special-thanks)
+- [Legal Disclaimer & Terms of Use](#legal-disclaimer--terms-of-use)
 
-Most of us own plenty of clothes but still stand in front of the wardrobe thinking *"I have nothing to wear."* Closet Stylist turns your real wardrobe into a digital closet and suggests outfits that actually fit the occasion, the weather and your taste.
+## Overview
 
-## 🚀 Features
+Most of us own plenty of clothes but still stand in front of the wardrobe thinking "I have nothing to wear." Closet Stylist turns your real wardrobe into a digital closet. Photograph your clothes once, and the app cuts each piece out, tags it and renders a clean mannequin image. Then it puts together outfits for the occasion, the weather and your taste, using only what you own.
 
-| | Feature | What it does |
-|---|---|---|
-| 📸 | **Auto-detect from photos** | Pick any photo from your gallery. Every clothing piece in it is detected, named, categorised and tagged with colour and pattern. |
-| 🧍 | **Mannequin wardrobe** | Each piece is turned into a clean ghost-mannequin product image, so your closet looks like an online store. |
-| 🪄 | **Style me** | Get a complete outfit for any occasion (office, date night, wedding, travel) from your own clothes. Don't like it? Tap *Try another*. |
-| 📝 | **Style notes** | Tell the stylist your rules ("slim fits, earthy colours, no shorts at work"), and it follows them every time. |
-| ❤️ | **Looks & favorites** | Save outfits, heart the ones you love and find them anytime. |
-| 🗂️ | **Smart wardrobe** | Category tabs with live counts, a filter & sort sheet (colour, pattern, wear history) and multi-select delete. |
-| 🐱 | **Momo** | A friendly cat mascot you can talk to with your voice. |
-| 🔔 | **Witty nudges** | Sarcastic, relatable daily notifications based on your closet, the day and the weather, plus trend alerts. |
-| ❄️ | **Holiday frost scenes** | Seasonal pixel-art scenes that play on the nav bar, different every time. |
-| 🛡️ | **Fair-use limits** | Per-user daily AI limits and automatic fallback to a lighter model, so the free quota never runs dry. |
+> [!IMPORTANT]
+> Closet Stylist runs entirely on free tiers. AI requests come out of shared daily quotas, so every account has a daily limit. Limits reset at midnight Pacific time for Gemini and 00:00 UTC for Cloudflare.
 
-## 🧠 How it works
+## Features
+
+### What's New in v1.0.0
+
+The first release covers the whole loop: build your wardrobe from photos, get outfits for any occasion, save the looks you like and get a nudge when it's time to get dressed. See the [release notes](https://github.com/musharrafdudekula/Closet-Stylist/releases/tag/v1.0.0) for everything in this version.
+
+<details>
+<summary><b>Wardrobe</b></summary>
+
+- **Photo detection:** ML Kit finds each piece in a photo, and Gemini names it and tags its category, colour and pattern.
+- **Mannequin images:** Each piece gets a clean ghost-mannequin image, rendered on Cloudflare Workers AI.
+- **Add without photo:** Add a piece by hand with its name, category, colour and tags.
+- **Category tabs:** All, Tops, Bottoms, Layers, Sets, Shoes and Accessories, each with a live count.
+- **Filter and sort:** Filter by colour, pattern and wear history.
+- **Multi-select:** Select several pieces and delete them together.
+
+</details>
+
+<details>
+<summary><b>Styling</b></summary>
+
+- **Style me:** Pick an occasion and the weather to get a complete outfit with a reason for each piece.
+- **Style notes:** Write your rules once, like fits you prefer or colours to avoid, and the stylist follows them every time.
+- **Create outfit:** Put together a look by hand from up to 12 pieces.
+- **Looks and favorites:** Save outfits and star the ones you love. Favorites show on Today.
+
+</details>
+
+<details>
+<summary><b>Momo</b></summary>
+
+- **Voice stylist:** Talk to Momo, the cat mascot, and hear outfit ideas spoken back.
+- **Voice input:** Dictate notes and searches with the mic button.
+
+</details>
+
+<details>
+<summary><b>Notifications</b></summary>
+
+- **Style nudges:** Witty reminders at a time you choose, daily or 3 times a week, with optional weather-aware and AI-written messages.
+- **Trend alerts:** Occasional seasonal picks through Firebase Cloud Messaging.
+- **Quiet hours:** No nudges between 10 PM and 8 AM.
+
+</details>
+
+<details>
+<summary><b>Appearance</b></summary>
+
+- **Floating island navigation:** A nav island and a glass top bar, edge to edge.
+- **Holiday frost:** From 15 December to 6 January, frost and pixel-art scenes play on the nav island after 3 minutes without a touch, until you touch the screen.
+
+</details>
+
+<details>
+<summary><b>Account and limits</b></summary>
+
+- **Sign in:** Email and password, or Google.
+- **Email verification:** A free verification link from Firebase.
+- **Fair daily limits:** Per-user daily AI limits, with automatic fallback to a lighter Gemini model.
+
+</details>
+
+## How It Works
 
 ```mermaid
 flowchart LR
-    A["📷 Gallery photo"] --> B["Gemini<br/>detects each piece"]
-    B --> C["ML Kit<br/>on-device cutout"]
-    C --> D["Cloudflare Worker<br/>FLUX.2 [klein]"]
-    D --> E[("Firestore<br/>your wardrobe")]
-    E --> F["Gemini stylist<br/>+ your style notes"]
-    F --> G["👕 Outfit for the occasion"]
+    A["Photo of your clothes"] --> B["Gemini finds and tags each piece"]
+    B --> C["ML Kit cuts it out on the phone"]
+    C --> D["Cloudflare Worker renders a mannequin image"]
+    D --> E["Saved to your Firestore wardrobe"]
+    E --> F["Gemini builds an outfit for the occasion"]
 ```
 
-1. **Detect:** Gemini (through Firebase AI Logic) finds every garment in the photo and tags it.
-2. **Cut out:** ML Kit Subject Segmentation isolates the piece on the phone.
-3. **Render:** A small Cloudflare Worker checks that you're signed in, applies daily limits and runs FLUX.2 [klein] on Workers AI to make the mannequin image.
-4. **Store:** Pieces, looks and settings are saved to your own Firestore database.
-5. **Style:** Gemini builds outfits from your wardrobe, your style notes and the occasion.
+1. **Detect:** Gemini, through Firebase AI Logic, finds every garment in the photo and tags it.
+2. **Cut out:** ML Kit Subject Segmentation isolates each piece on the phone.
+3. **Render:** A Cloudflare Worker checks that you're signed in, applies daily limits and runs FLUX.2 [klein] on Workers AI.
+4. **Store:** Pieces, looks and settings are saved to Cloud Firestore.
+5. **Style:** Gemini builds outfits from your wardrobe, your style notes, the occasion and the weather.
 
-## 🛠️ Tech stack
+No API keys live in the app. Both Workers trust only the signed-in user's Firebase ID token.
 
-| Layer | Tools |
-|---|---|
-| App | Kotlin, Jetpack Compose, Material 3, WorkManager, DataStore |
-| AI | Gemini via Firebase AI Logic (with model fallback), ML Kit Subject & Selfie Segmentation |
-| Image renders | Cloudflare Workers AI: `@cf/black-forest-labs/flux-2-klein-4b` |
-| Backend | Firebase Auth (Google sign-in), Cloud Firestore, App Check, Cloud Messaging |
-| Weather | Open-Meteo (free, no API key) |
-| Built with | Google AI Studio |
+## Installation & Setup
 
-## 💸 Runs entirely on free tiers
+### Android Installation
 
-| Service | Free allowance |
-|---|---|
-| Firebase (Starter) | 1 GiB Firestore storage, 50k reads and 40k writes a day |
-| Gemini | Daily free requests per project, shared by all users of the app |
-| Cloudflare Workers AI | 10,000 neurons a day (about 75–80 mannequin renders) |
-| Firebase Cloud Messaging | Free |
-| Open-Meteo | Free for personal use |
+1. Download **Closet-Stylist.apk** from the [latest release](https://github.com/musharrafdudekula/Closet-Stylist/releases/latest).
+2. Open it on your phone and allow installs from your browser if Android asks.
 
-> Gemini limits reset at midnight Pacific time, and Cloudflare limits reset at 00:00 UTC.
+Requires Android 7.0 (API 24) or newer. If you installed an earlier build signed with a different key, uninstall it first.
 
-## 📦 Getting started
+<details>
+<summary><b>Building from Source</b></summary>
 
-### Requirements
-- Android Studio (latest stable)
-- An Android phone or emulator running Android 7.0 (API 24) or newer
+#### Requirements
+
+- Android Studio (latest stable), or just a GitHub account for the Actions build
 - A free Firebase project and a free Cloudflare account
 
-### 1. Clone
+#### 1. Clone
+
 ```bash
 git clone https://github.com/musharrafdudekula/Closet-Stylist.git
 cd Closet-Stylist
 ```
 
-### 2. Set up Firebase
+#### 2. Set up Firebase
+
 1. Create a Firebase project and add an Android app with your own package name.
-2. Download `google-services.json` and put it in `app/` (replace the existing one).
-3. Turn on **Authentication → Google**, **Cloud Firestore** and **AI Logic (Gemini Developer API)**.
-4. Deploy the security rules: `firebase deploy --only firestore:rules`
-5. *(Optional)* Create the document `config/limits` with `{ "styleDaily": 15, "tagDaily": 30, "exemptUids": [] }`.
+2. Download `google-services.json` into `app/`. It is ignored by Git, so it never reaches the repo.
+3. Turn on **Authentication** (Email/Password and Google), **Cloud Firestore** and **AI Logic**.
+4. Publish `firestore.rules` in **Firestore Database → Security**, or run `firebase deploy --only firestore:rules`.
+5. Add your signing key's SHA-1 under **Project settings → Your apps** so Google sign-in works.
 
-### 3. Deploy the render Worker
-1. In Cloudflare, go to **Workers & Pages → Create → Hello World** and name the Worker `closet-render`.
-2. Paste in the code from [`worker/closet-render-worker.js`](worker/closet-render-worker.js) and click **Deploy**.
-3. Under **Settings → Bindings**, add **Workers AI** as `AI` and, optionally, a **KV namespace** as `LIMITS`.
-4. Under **Settings → Variables**, add `FIREBASE_PROJECT_ID` (plus `USER_DAILY_LIMIT` and `SHARED_DAILY_LIMIT` if you want them).
-5. Open `https://closet-render.<your-subdomain>.workers.dev/health` to check that it's running.
+#### 3. Deploy the Cloudflare Workers
 
-> No Cloudflare API token is needed. The Worker uses the built-in AI binding, so no secret ever goes into the app.
+| Worker | File | Bindings and variables |
+|---|---|---|
+| Mannequin renders | `worker/closet-render-worker.js` | Workers AI as `AI`, KV as `LIMITS`, `FIREBASE_PROJECT_ID` |
+| Email codes (optional) | `worker/closet-otp-worker.js` | KV as `OTP_STORE`, `FIREBASE_PROJECT_ID`, `OTP_FROM_EMAIL`, secrets `RESEND_API_KEY` and `OTP_SECRET` |
 
-### 4. Point the app at your Worker
-In `app/src/main/java/com/example/data/RenderClient.kt`, set:
-```kotlin
-const val WORKER_URL = "https://closet-render.<your-subdomain>.workers.dev"
-```
+Put each Worker's address in `WORKER_URL` in `RenderClient.kt` and `OtpClient.kt`. Email codes also need a domain verified in Resend. Until then, set `CODE_EMAILS_ENABLED = false` in `OtpClient.kt` and the app uses Firebase's verification link.
 
-### 5. Build and run
-Open the project in Android Studio and click **Run ▶**.
+#### 4. Build
 
-## 🗂️ Project structure
+- **Android Studio:** open the project and run the `app` configuration.
+- **GitHub Actions:** add the repository secrets `GOOGLE_SERVICES_JSON` (the contents of `google-services.json`) and `DEBUG_KEYSTORE_BASE64` (your signing key in base64). Publishing a release builds the APK and attaches it automatically. You can also run **Actions → Build APK** by hand.
 
-```
-app/src/main/java/com/example/
-├── data/            # Gemini service, Firestore repository, cutouts, mannequin renders
-├── frost/           # Holiday frost scenes (director, sprites, overlay)
-├── notifications/   # Daily nudges, phrase bank, FCM trend alerts, weather
-├── ui/
-│   ├── components/  # Floating island nav, glass top bar, sheets, Momo
-│   ├── screens/     # Today, Wardrobe, Looks, Profile, Item detail, Auth
-│   └── theme/       # Colours, typography
-├── ClosetViewModel.kt
-└── MainActivity.kt
-worker/
-└── closet-render-worker.js   # Cloudflare Worker for mannequin renders
-```
+</details>
 
-## 🔒 Privacy
+## Free Tier Limits
 
-Your photos and wardrobe live in **your own** Firebase project. Mannequin renders go through your own Cloudflare Worker, which only accepts requests from users signed in to your Firebase project. Nothing is sold or shared.
+| Service | Free allowance |
+|---|---|
+| Firebase (Spark) | 1 GiB Firestore storage, 50k reads and 20k writes a day |
+| Gemini | Daily free requests per project, shared by everyone using the app |
+| Cloudflare Workers AI | 10,000 neurons a day, about 75–80 mannequin renders |
+| Firebase Cloud Messaging | Free |
+| Open-Meteo | Free for non-commercial use |
 
----
+## Tech Stack
 
-<div align="center">
+| Layer | Tools |
+|---|---|
+| App | Kotlin, Jetpack Compose, Material 3, WorkManager, DataStore |
+| AI | Gemini through Firebase AI Logic, ML Kit Subject and Selfie Segmentation |
+| Image renders | Cloudflare Workers AI with FLUX.2 [klein] 4B |
+| Backend | Firebase Auth, Cloud Firestore, App Check, Cloud Messaging |
+| Weather | Open-Meteo |
+| CI | GitHub Actions builds and attaches the APK |
+| Built with | Google AI Studio |
 
-Made with ❤️ in Chennai by [Musharraf Dudekula](https://github.com/musharrafdudekula)
+## Support the Project
 
-⭐ If you like the idea, star the repo!
+If Closet Stylist is useful to you, give the repo a star, and [open an issue](https://github.com/musharrafdudekula/Closet-Stylist/issues) when something breaks or you have an idea.
 
-</div>
+## Contributors
+
+- [@musharrafdudekula](https://github.com/musharrafdudekula): design, development, testing and releases.
+
+## Special Thanks
+
+Closet Stylist is built on these projects and services.
+
+| Project | Used for |
+|---|---|
+| [Firebase](https://firebase.google.com) | Sign-in, database, notifications and Gemini access |
+| [Gemini](https://ai.google.dev) | Detecting clothes and building outfits |
+| [ML Kit](https://developers.google.com/ml-kit) | Cutting pieces out of photos on the phone |
+| [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) | Mannequin image renders |
+| [FLUX.2 klein](https://bfl.ai) by Black Forest Labs | The image model behind the renders |
+| [Open-Meteo](https://open-meteo.com) | Free weather data |
+| [Jetpack Compose](https://developer.android.com/compose) | The app's interface |
+| [Google AI Studio](https://aistudio.google.com) | Building and testing the app |
+
+## Legal Disclaimer & Terms of Use
+
+1. **Personal project.** Closet Stylist is a personal, non-commercial project. It is not affiliated with or endorsed by Google, Firebase or Cloudflare.
+2. **Your data.** Your wardrobe photos, looks and settings are stored in the Firebase project the app is connected to. Photos are sent to Gemini and Cloudflare Workers AI only to tag pieces and render images.
+3. **AI suggestions.** Outfit ideas and tags are generated by AI and can be wrong. Use your own judgement.
+4. **Provided as is.** The app is provided without warranty of any kind. Free-tier limits can change at any time.
+5. **Licence.** This repository does not include a licence yet, so all rights are reserved by the author.
