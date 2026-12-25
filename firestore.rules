@@ -1,0 +1,343 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(category) {
+      return category in ['Top', 'Bottom', 'Layer', 'One-piece / set', 'Shoes', 'Accessory'];
+    }
+
+    function isValidOccasion(occasion) {
+      return occasion in [
+        'Office',
+        'Casual day out',
+        'Date night',
+        'Party',
+        'Wedding / festive',
+        'Family function',
+        'Interview',
+        'Travel',
+        'Gym'
+      ];
+    }
+
+    function isValidWeather(weather) {
+      return weather in ['', 'Hot & humid', 'Warm', 'Mild', 'Cool', 'Rainy'];
+    }
+
+    function isValidProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.nickname is string && data.nickname.size() <= 30 &&
+        data.styleNotes is string && data.styleNotes.size() <= 600 &&
+        data.avatarStyle is int && data.avatarStyle >= 0 && data.avatarStyle <= 11 &&
+        (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 120000)) &&
+        (!('studioRendersEnabled' in data) || data.studioRendersEnabled is bool) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.category is string && isValidCategory(data.category) &&
+        (!('subtype' in data) || (data.subtype is string && data.subtype.size() <= 40)) &&
+        data.colour is string && data.colour.size() <= 30 &&
+        (!('pattern' in data) || (data.pattern is string && data.pattern.size() <= 30)) &&
+        data.tags is list && data.tags.size() <= 8 &&
+        (data.tags.size() == 0 || data.tags[0] is string) &&
+        (!('lightness' in data) || ((data.lightness is float || data.lightness is int) && data.lightness >= 0 && data.lightness <= 1)) &&
+        (!('photoIds' in data) || (data.photoIds is list && data.photoIds.size() <= 50 && (data.photoIds.size() == 0 || data.photoIds[0] is string))) &&
+        (!('wornCount' in data) || (data.wornCount is int && data.wornCount >= 0)) &&
+        (!('hasImage' in data) || data.hasImage is bool) &&
+        (!('imageVersion' in data) || (data.imageVersion is int && data.imageVersion >= 0)) &&
+        data.sampleItem is bool &&
+        (!('cutout' in data) || data.cutout is bool) &&
+        (!('sourcePhotoIds' in data) || (data.sourcePhotoIds is list && data.sourcePhotoIds.size() <= 50 && (data.sourcePhotoIds.size() == 0 || data.sourcePhotoIds[0] is string))) &&
+        (!('photoBase64' in data) || data.photoBase64 == null || (data.photoBase64 is string && data.photoBase64.size() <= 450000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidItemImage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.cutout is string && data.cutout.size() >= 1 && data.cutout.size() <= 200000 &&
+        data.thumb is string && data.thumb.size() >= 1 && data.thumb.size() <= 60000 &&
+        (!('imageVersion' in data) || (data.imageVersion is int && data.imageVersion >= 0)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPhoto(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.thumb is string && data.thumb.size() >= 1 && data.thumb.size() <= 100000 &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 100)) &&
+        (!('takenAt' in data) || data.takenAt is timestamp) &&
+        data.itemIds is list && data.itemIds.size() <= 30 &&
+        (data.itemIds.size() == 0 || data.itemIds[0] is string) &&
+        (!('boxesJson' in data) || (data.boxesJson is string && data.boxesJson.size() <= 4000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSourcePhoto(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.label is string && data.label.size() <= 100 &&
+        data.photoBase64 is string && data.photoBase64.size() >= 1 && data.photoBase64.size() <= 450000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLook(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.occasion is string && isValidOccasion(data.occasion) &&
+        data.weather is string && isValidWeather(data.weather) &&
+        data.itemIds is list && data.itemIds.size() >= 1 && data.itemIds.size() <= 12 &&
+        data.itemIds[0] is string &&
+        data.why is string && data.why.size() <= 1000 &&
+        data.tip is string && data.tip.size() <= 500 &&
+        (!('favorite' in data) || data.favorite is bool) &&
+        (!('favoritedAt' in data) || data.favoritedAt == null || (data.favoritedAt is timestamp && data.favoritedAt <= request.time)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDayKey(dayKey) {
+      return dayKey is string && dayKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function limitsDocPath() {
+      return /databases/$(database)/documents/config/limits;
+    }
+
+    function hasLimitsDoc() {
+      return exists(limitsDocPath());
+    }
+
+    function limitsData() {
+      return get(limitsDocPath()).data;
+    }
+
+    function isExemptUid(userId) {
+      return hasLimitsDoc() &&
+        ('exemptUids' in limitsData()) &&
+        limitsData().exemptUids is list &&
+        userId in limitsData().exemptUids;
+    }
+
+    function styleDailyLimit() {
+      return hasLimitsDoc() && ('styleDaily' in limitsData()) && limitsData().styleDaily is int
+        ? limitsData().styleDaily
+        : 15;
+    }
+
+    function tagDailyLimit() {
+      return hasLimitsDoc() && ('tagDaily' in limitsData()) && limitsData().tagDaily is int
+        ? limitsData().tagDaily
+        : 30;
+    }
+
+    // Read-only global limits config (edited only in Firebase Console)
+    match /config/limits {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // User profile document
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'nickname', 'styleNotes', 'avatarStyle', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'nickname', 'styleNotes', 'avatarStyle', 'avatarBase64', 'studioRendersEnabled', 'createdAt', 'updatedAt']) &&
+        isValidProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'styleNotes', 'avatarStyle', 'avatarBase64', 'studioRendersEnabled', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Wardrobe items subcollection (metadata only; images live in itemImages)
+      match /items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll(['userId', 'name', 'category', 'colour', 'tags', 'sampleItem', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'category', 'subtype', 'colour', 'pattern', 'tags',
+            'lightness', 'photoIds', 'wornCount', 'hasImage', 'imageVersion',
+            'sampleItem', 'cutout', 'sourcePhotoIds', 'photoBase64', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'subtype', 'colour', 'pattern', 'tags',
+            'lightness', 'photoIds', 'wornCount', 'hasImage', 'imageVersion',
+            'sampleItem', 'cutout', 'sourcePhotoIds', 'photoBase64', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // Split garment images (cutout <=120KB WebP, thumb <=25KB WebP)
+      match /itemImages/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll(['userId', 'cutout', 'thumb', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'cutout', 'thumb', 'imageVersion', 'createdAt', 'updatedAt']) &&
+          isValidItemImage(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidItemImage(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['cutout', 'thumb', 'imageVersion', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // Uploaded gallery photos ("worn in" strips, JPEG 480px <=60KB)
+      match /photos/{photoId} {
+        allow get: if isOwner(userId) && isValidId(photoId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(photoId) &&
+          incoming().keys().hasAll(['userId', 'thumb', 'itemIds', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'thumb', 'label', 'takenAt', 'itemIds', 'boxesJson', 'createdAt', 'updatedAt']) &&
+          isValidPhoto(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(photoId) &&
+          isValidPhoto(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'itemIds', 'boxesJson', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(photoId);
+      }
+
+      // Legacy sourcePhotos subcollection (kept read/delete compatible)
+      match /sourcePhotos/{photoId} {
+        allow get: if isOwner(userId) && isValidId(photoId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(photoId) &&
+          incoming().keys().hasAll(['userId', 'label', 'photoBase64', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'label', 'photoBase64', 'createdAt', 'updatedAt']) &&
+          isValidSourcePhoto(incoming(), userId);
+
+        allow delete: if isOwner(userId) && isValidId(photoId);
+      }
+
+      // Saved looks subcollection (supports favorites)
+      match /looks/{lookId} {
+        allow get: if isOwner(userId) && isValidId(lookId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(lookId) &&
+          incoming().keys().hasAll(['userId', 'title', 'occasion', 'weather', 'itemIds', 'why', 'tip', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'occasion', 'weather', 'itemIds', 'why', 'tip', 'favorite', 'favoritedAt', 'createdAt', 'updatedAt']) &&
+          isValidLook(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(lookId) &&
+          isValidLook(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'occasion', 'weather', 'itemIds', 'why', 'tip', 'favorite', 'favoritedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(lookId);
+      }
+
+      // Per-user daily AI usage counters (Pacific dayKey YYYY-MM-DD)
+      match /usage/{dayKey} {
+        allow get: if isOwner(userId) && isValidDayKey(dayKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidDayKey(dayKey) &&
+          incoming().keys().hasAll(['style', 'tag', 'updatedAt']) &&
+          incoming().keys().hasOnly(['style', 'tag', 'updatedAt']) &&
+          incoming().style is int && incoming().tag is int &&
+          incoming().style >= 0 && incoming().style <= 1 &&
+          incoming().tag >= 0 && incoming().tag <= 1 &&
+          (incoming().style + incoming().tag) <= 1 &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          (
+            isExemptUid(userId) ||
+            (incoming().style <= styleDailyLimit() && incoming().tag <= tagDailyLimit())
+          );
+
+        allow update: if isOwner(userId) &&
+          isValidDayKey(dayKey) &&
+          incoming().keys().hasAll(['style', 'tag', 'updatedAt']) &&
+          incoming().keys().hasOnly(['style', 'tag', 'updatedAt']) &&
+          incoming().style is int && incoming().tag is int &&
+          incoming().style >= existing().style &&
+          incoming().tag >= existing().tag &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          (
+            (
+              incoming().style == existing().style + 1 &&
+              incoming().tag == existing().tag &&
+              (isExemptUid(userId) || incoming().style <= styleDailyLimit())
+            ) ||
+            (
+              incoming().tag == existing().tag + 1 &&
+              incoming().style == existing().style &&
+              (isExemptUid(userId) || incoming().tag <= tagDailyLimit())
+            )
+          );
+
+        allow delete: if isOwner(userId) && isValidDayKey(dayKey);
+      }
+    }
+  }
+}

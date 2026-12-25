@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Personal stylist profile for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nickname": { "type": "string" },
+        "styleNotes": { "type": "string" },
+        "avatarStyle": { "type": "integer" },
+        "avatarBase64": { "type": "string" },
+        "studioRendersEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nickname", "styleNotes", "avatarStyle", "createdAt", "updatedAt"]
+    },
+    "ClothingItem": {
+      "title": "ClothingItem",
+      "description": "A clothing piece owned by the user (images live in itemImages).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["Top", "Bottom", "Layer", "One-piece / set", "Shoes", "Accessory"] },
+        "subtype": { "type": "string" },
+        "colour": { "type": "string" },
+        "pattern": { "type": "string" },
+        "tags": { "type": "array" },
+        "lightness": { "type": "number" },
+        "photoIds": { "type": "array" },
+        "wornCount": { "type": "integer" },
+        "hasImage": { "type": "boolean" },
+        "imageVersion": { "type": "integer" },
+        "sampleItem": { "type": "boolean" },
+        "cutout": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "colour", "tags", "sampleItem", "createdAt", "updatedAt"]
+    },
+    "ItemImage": {
+      "title": "ItemImage",
+      "description": "Isolated garment cutout and thumbnail stored separately from item metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cutout": { "type": "string" },
+        "thumb": { "type": "string" },
+        "imageVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cutout", "thumb", "createdAt", "updatedAt"]
+    },
+    "WardrobePhoto": {
+      "title": "WardrobePhoto",
+      "description": "Uploaded gallery photo thumbnail linked to detected items.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "thumb": { "type": "string" },
+        "label": { "type": "string" },
+        "takenAt": { "type": "string", "format": "date-time" },
+        "itemIds": { "type": "array" },
+        "boxesJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "thumb", "itemIds", "createdAt", "updatedAt"]
+    },
+    "SavedLook": {
+      "title": "SavedLook",
+      "description": "An outfit suggestion saved by the user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "occasion": { "type": "string" },
+        "weather": { "type": "string" },
+        "itemIds": { "type": "array" },
+        "why": { "type": "string" },
+        "tip": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "favoritedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "occasion", "weather", "itemIds", "why", "tip", "createdAt", "updatedAt"]
+    },
+    "UsageLimits": {
+      "title": "UsageLimits",
+      "description": "Global per-user daily AI limits config edited only in Firebase Console.",
+      "type": "object",
+      "properties": {
+        "styleDaily": { "type": "integer" },
+        "tagDaily": { "type": "integer" },
+        "exemptUids": { "type": "array" }
+      },
+      "required": ["styleDaily", "tagDaily", "exemptUids"]
+    },
+    "UserUsage": {
+      "title": "UserUsage",
+      "description": "Per-user daily AI counter document keyed by Pacific YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "style": { "type": "integer" },
+        "tag": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["style", "tag", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/config/limits": { "schema": { "$ref": "#/entities/UsageLimits" } },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/users/{userId}/items/{itemId}": { "schema": { "$ref": "#/entities/ClothingItem" } },
+    "/users/{userId}/itemImages/{itemId}": { "schema": { "$ref": "#/entities/ItemImage" } },
+    "/users/{userId}/photos/{photoId}": { "schema": { "$ref": "#/entities/WardrobePhoto" } },
+    "/users/{userId}/looks/{lookId}": { "schema": { "$ref": "#/entities/SavedLook" } },
+    "/users/{userId}/usage/{dayKey}": { "schema": { "$ref": "#/entities/UserUsage" } }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Closet Stylist",
+  "description": "Your wardrobe, styled by AI. Photograph your clothes, let Momo tag each piece, and get outfits made only from what you own.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
