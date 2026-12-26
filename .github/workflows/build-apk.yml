@@ -57,11 +57,17 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA1:|SHA256:"
 
-      - name: Build APK
+      - name: Build release APK
+        # The release build passes Firebase App Check through reCAPTCHA. A debug build needs a
+        # registered debug token, so Gemini rejects it on real phones.
+        # The release signing config expects the key alias "upload", so the same key is copied under that alias.
         run: |
+          cp debug.keystore release.keystore
+          keytool -changealias -keystore release.keystore -storepass android -alias androiddebugkey -destalias upload -keypass android
+          export KEYSTORE_PATH="$PWD/release.keystore" STORE_PASSWORD=android KEY_PASSWORD=android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk Closet-Stylist.apk
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk Closet-Stylist.apk
 
       - name: Attach APK to the release
         env:
