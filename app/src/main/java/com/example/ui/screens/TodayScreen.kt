@@ -105,6 +105,13 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.data.WorthAdding
 import com.example.data.greetingForNow
 import com.example.data.outfitKey
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.OpenInNew
+import com.example.data.NewBuySuggestion
+import com.example.data.buildShoppingLinks
 import com.example.data.ItemImage
 import com.example.data.LocalImageCache
 import com.example.ui.components.CollageSkeleton
@@ -121,10 +128,14 @@ import com.example.ui.components.ShimmerBox
 import com.example.ui.components.TalkToMomoPill
 import com.example.ui.components.VoiceTranscribeIconButton
 import com.example.ui.components.weatherIconVector
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 import com.example.weather.WeatherUiState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.Locale
@@ -178,8 +189,13 @@ fun TodayScreen(
     sharedDailyLimitMessage: String? = null,
     onTalkToMomo: () -> Unit = {},
     onVoiceError: (String) -> Unit = {},
+    includeNewBuys: Boolean = false,
+    onToggleIncludeNewBuys: (Boolean) -> Unit = {},
+    newBuys: List<NewBuySuggestion> = emptyList(),
+    userCountryCode: String = "",
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     var detailsExpanded by remember { mutableStateOf(notes.isNotBlank()) }
@@ -270,7 +286,7 @@ fun TodayScreen(
             title = "Today",
             eyebrow = greetingForNow(nickname),
             scrollState = scrollState,
-            bottomExtraPadding = SCREEN_BOTTOM_EXTRA_PADDING + 72.dp,
+            bottomExtraPadding = SCREEN_BOTTOM_EXTRA_PADDING + 84.dp,
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -388,7 +404,10 @@ fun TodayScreen(
                                         } else Modifier,
                                     )
                                     .clip(RoundedCornerShape(22.dp))
-                                    .clickable(role = Role.Button, onClick = { onSelectOccasion(opt.label) })
+                                    .clickable(role = Role.Button, onClick = {
+                                        haptics?.tick()
+                                        onSelectOccasion(opt.label)
+                                    })
                                     .testTag("occasion_${opt.label.lowercase(Locale.US).replace(" ", "_")}"),
                                 shape = RoundedCornerShape(22.dp),
                                 color = cardBg,
@@ -423,6 +442,13 @@ fun TodayScreen(
                         }
                     }
                 }
+
+                // 3b. Wardrobe-only / Include new buys toggle
+                WardrobeSourceToggle(
+                    includeNewBuys = includeNewBuys,
+                    onToggle = onToggleIncludeNewBuys,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
 
                 // 4. Live Weather card (optional, powered by Open-Meteo)
                 val weatherContext = LocalContext.current
@@ -722,11 +748,20 @@ fun TodayScreen(
                         }
                     }
                 } else if (outfits.isNotEmpty()) {
-                    val totalSlides = outfits.size + if (worthAdding != null) 1 else 0
+                    val visibleWorthAdding = if (!includeNewBuys) worthAdding else null
+                    val totalSlides = outfits.size + if (visibleWorthAdding != null) 1 else 0
                     val pagerState = rememberPagerState(pageCount = { totalSlides })
 
                     LaunchedEffect(outfits) {
                         if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+                        if (outfits.isNotEmpty()) haptics?.click()
+                    }
+
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage }
+                            .distinctUntilChanged()
+                            .drop(1)
+                            .collect { haptics?.tick() }
                     }
 
                     Column {
@@ -759,12 +794,21 @@ fun TodayScreen(
                                     isRegenerating = isRegenThis,
                                     disableRegen = regeneratingIndex != null || isLoading || styleLimitReached || sharedDailyLimitMessage != null,
                                     onOpenDetails = { onOpenOutfit(outfit, activeMeta) },
-                                    onToggleSave = { onSaveToggle(outfit) },
-                                    onToggleFavorite = { onFavoriteToggle(outfit) },
-                                    onTryAnother = { onTryAnother(page) },
+                                    onToggleSave = {
+                                        if (!isSaved) haptics?.confirm()
+                                        onSaveToggle(outfit)
+                                    },
+                                    onToggleFavorite = {
+                                        if (!isFavorited) haptics?.confirm()
+                                        onFavoriteToggle(outfit)
+                                    },
+                                    onTryAnother = {
+                                        haptics?.tick()
+                                        onTryAnother(page)
+                                    },
                                 )
-                            } else if (worthAdding != null) {
-                                WorthAddingCard(worthAdding = worthAdding)
+                            } else if (visibleWorthAdding != null) {
+                                WorthAddingCard(worthAdding = visibleWorthAdding)
                             }
                         }
 
@@ -807,6 +851,15 @@ fun TodayScreen(
                                 }
                             }
                         }
+
+                        if (includeNewBuys && newBuys.isNotEmpty()) {
+                            Spacer(Modifier.height(20.dp))
+                            NewBuysSection(
+                                newBuys = newBuys.take(3),
+                                countryCode = userCountryCode,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -842,7 +895,10 @@ fun TodayScreen(
             }
             val buttonDisabled = isLoading || styleLimitReached || sharedDailyLimitMessage != null || !isOnline
             Button(
-                onClick = onStyleMe,
+                onClick = {
+                    haptics?.quickRise()
+                    onStyleMe()
+                },
                 enabled = !buttonDisabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.coral,
@@ -1192,6 +1248,203 @@ private fun WorthAddingCard(worthAdding: WorthAdding) {
                 color = colors.mutedForeground,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+@Composable
+private fun WardrobeSourceToggle(
+    includeNewBuys: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.muted,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                false to "My wardrobe only",
+                true to "Include new buys",
+            ).forEach { (value, label) ->
+                val selected = includeNewBuys == value
+                val testTag = if (value) "toggle_include_new_buys" else "toggle_wardrobe_only"
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(role = Role.RadioButton) {
+                            haptics?.tick()
+                            onToggle(value)
+                        }
+                        .testTag(testTag),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NewBuysSection(
+    newBuys: List<NewBuySuggestion>,
+    countryCode: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ClosetTheme.colors
+    val context = LocalContext.current
+    val resolvedCountry = remember(countryCode) {
+        countryCode.ifBlank { Locale.getDefault().country }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ShoppingBag,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "New buys to consider",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        newBuys.forEachIndexed { idx, item ->
+            val links = remember(item.searchPhrase, resolvedCountry) {
+                buildShoppingLinks(item.searchPhrase, resolvedCountry)
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_buy_card_$idx"),
+                shape = RoundedCornerShape(22.dp),
+                color = colors.card,
+                border = BorderStroke(1.dp, colors.border),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.accent,
+                        ) {
+                            Text(
+                                text = "New buy",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.accentForeground,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (item.priceRange.isNotBlank()) {
+                            Text(
+                                text = item.priceRange,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = item.why,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = colors.mutedForeground,
+                    )
+                    if (links.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            links.forEach { link ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.muted,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(role = Role.Button) {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url))
+                                                context.startActivity(intent)
+                                            }
+                                        }
+                                        .testTag("new_buy_link_${idx}_${link.label.lowercase(Locale.US).replace(".", "_").replace(" ", "_")}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = link.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInNew,
+                                            contentDescription = "Open ${link.label}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

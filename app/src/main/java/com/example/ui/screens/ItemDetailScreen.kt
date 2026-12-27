@@ -188,12 +188,11 @@ fun ItemDetailScreen(
                 .hazeSource(itemHazeState)
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .navigationBarsPadding()
                 .padding(
                     top = GLASS_TOP_BAR_CONTENT_TOP_PADDING,
                     start = 20.dp,
                     end = 20.dp,
-                    bottom = 36.dp,
+                    bottom = com.example.ui.components.navIslandBottomPadding(),
                 ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -615,8 +614,7 @@ fun ItemDetailScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = com.example.ui.components.sheetBottomPadding()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -664,8 +662,7 @@ fun ItemDetailScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = com.example.ui.components.sheetBottomPadding()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -770,8 +767,7 @@ private fun EditItemDetailsSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = com.example.ui.components.sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(

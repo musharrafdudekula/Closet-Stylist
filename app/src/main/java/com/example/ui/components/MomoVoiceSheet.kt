@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +74,7 @@ import com.example.data.ClothingItem
 import com.example.data.MascotMood
 import com.example.data.VoiceNoteRecorder
 import com.example.data.friendlyAiError
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
@@ -253,6 +254,7 @@ fun MomoVoiceSheet(
 ) {
     val context = LocalContext.current
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -262,6 +264,14 @@ fun MomoVoiceSheet(
     var momoTranscript by remember { mutableStateOf("") }
     var liveSession by remember { mutableStateOf<LiveSession?>(null) }
     var micBlocked by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(phase) {
+        when (phase) {
+            LiveVoicePhase.LIVE -> haptics?.slowRise()
+            LiveVoicePhase.ERROR -> haptics?.reject()
+            LiveVoicePhase.IDLE, LiveVoicePhase.CONNECTING -> Unit
+        }
+    }
 
     val wardrobeSummary = remember(items) {
         if (items.isEmpty()) {
@@ -275,6 +285,7 @@ fun MomoVoiceSheet(
     }
 
     val stopSession: () -> Unit = {
+        val wasActive = phase == LiveVoicePhase.LIVE || phase == LiveVoicePhase.CONNECTING
         val current = liveSession
         liveSession = null
         if (current != null) {
@@ -284,6 +295,7 @@ fun MomoVoiceSheet(
             }
         }
         phase = LiveVoicePhase.IDLE
+        if (wasActive) haptics?.lowTick()
     }
 
     DisposableEffect(Unit) {
@@ -407,8 +419,7 @@ fun MomoVoiceSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 28.dp),
+                .padding(bottom = sheetBottomPadding(28.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

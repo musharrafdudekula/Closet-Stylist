@@ -22,10 +22,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +36,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.ui.components.isReducedMotionEnabled
 import kotlinx.coroutines.delay
-import kotlin.math.hypot
 import kotlin.math.min
 
 private const val TAG = "SeasonalScenes"
@@ -54,9 +51,9 @@ fun isBatterySaverOn(context: Context): Boolean = try {
 }
 
 /**
- * Controller passed into [IslandFrostOverlay] so tapping a nav tab triggers an early thaw,
+ * Controller passed into [IslandFrostOverlay] so tapping a nav tab triggers a quick 400ms fade out,
  * long-pressing the floating island or tapping "Preview" plays the active seasonal scene once,
- * and idle inactivity (3 min) launches the repeating screensaver.
+ * and idle inactivity (3 min) launches the continuous seamless screensaver loop.
  */
 class IslandFrostController(
     private val director: FrostDirector = FrostDirector(),
@@ -66,6 +63,7 @@ class IslandFrostController(
     internal var activePlan by mutableStateOf<ScenePlan?>(null)
     internal var activeTheme by mutableStateOf(SeasonalSceneTheme.WINTER)
     internal var activePlanTheme by mutableStateOf(SeasonalSceneTheme.WINTER)
+    internal var nextTheme by mutableStateOf<SeasonalSceneTheme?>(null)
     internal var isStaticFrame by mutableStateOf(false)
     internal var earlyThawRequested by mutableStateOf(false)
     internal var sessionPlayCount by mutableIntStateOf(0)
@@ -114,10 +112,15 @@ class IslandFrostController(
         manualTriggerTick++
     }
 
-    internal fun startNewPlan(isManual: Boolean, staticMode: Boolean = false): ScenePlan {
+    internal fun startNewPlan(
+        isManual: Boolean,
+        staticMode: Boolean = false,
+        themeOverride: SeasonalSceneTheme? = null,
+    ): ScenePlan {
         val plan = director.nextPlan()
         activePlan = plan
-        activePlanTheme = activeTheme
+        activePlanTheme = themeOverride ?: activeTheme
+        nextTheme = null
         activePlanIsManual = isManual
         isStaticFrame = staticMode
         earlyThawRequested = false
@@ -126,7 +129,7 @@ class IslandFrostController(
             sessionPlayCount++
         }
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "theme=${activeTheme.key} static=$staticMode ${FrostDirector.describePlan(plan)}")
+            Log.d(TAG, "theme=${activePlanTheme.key} manual=$isManual static=$staticMode seed=${plan.seed}")
         }
         return plan
     }
@@ -134,21 +137,22 @@ class IslandFrostController(
     internal fun reset() {
         phase = FrostPhase.IDLE
         activePlan = null
+        nextTheme = null
         activePlanIsManual = false
         isStaticFrame = false
         earlyThawRequested = false
     }
-
-    internal fun nextIntervalMs(): Long = director.nextIntervalMs()
 }
 
 /**
- * Single-Canvas seasonal & festival overlay drawn directly over the floating island bar.
- * - Zero click handling (all taps pass straight through to nav buttons).
- * - Driven by `withFrameNanos` only while animating; shows a still frame if "Remove animations"
- *   or Battery Saver is enabled.
- * - Pauses and resets when the app enters the background.
- * - Extends vertically above the island pill so kites can soar cleanly above it.
+ * Single-Canvas continuous seasonal & festival overlay drawn BEHIND the floating island nav icons.
+ * - Frost tint stays around 35% opacity so nav icons stay sharp at 100% opacity and tappable.
+ * - No wipe transitions; smooth 400ms fade in on start and 400ms fade out on touch.
+ * - Once the screensaver starts after 3 min idle, the frost background stays on continuously
+ *   while each scene loops seamlessly (12–20s × 2–3 loops) and crossfades only characters/props
+ *   over ~1.5s into the next scene.
+ * - Driven strictly by `withFrameNanos`; zero allocations per frame; still frame for reduced motion
+ *   or Battery Saver; pauses when app goes to background.
  */
 @Composable
 fun IslandFrostOverlay(
@@ -164,21 +168,24 @@ fun IslandFrostOverlay(
 
     val cornerRadiusPx = with(density) { 30.dp.toPx() }
     val islandHeightPx = with(density) { islandHeight.toPx() }
-    val spriteHeightPx = with(density) { 17.dp.toPx() }
+    val safePadXPx = with(density) { IslandSceneLoop.SAFE_PADDING_DP.dp.toPx() }
+    val safePadYPx = with(density) { IslandSceneLoop.SAFE_PADDING_DP.dp.toPx() }
+    val targetSpriteHeightPx = with(density) { IslandSceneLoop.TARGET_SPRITE_HEIGHT_DP.dp.toPx() }
 
-    val frameTimeSec = remember { mutableFloatStateOf(0f) }
-    val phaseElapsedSec = remember { mutableFloatStateOf(0f) }
-    var thawDurationSec by remember { mutableFloatStateOf(1.0f) }
+    val totalElapsedSec = remember { mutableFloatStateOf(0f) }
+    val sceneElapsedSec = remember { mutableFloatStateOf(0f) }
+    val bgAlphaState = remember { mutableFloatStateOf(0f) }
+    val crossfadeProgressState = remember { mutableFloatStateOf(0f) }
     var isForeground by remember { mutableStateOf(true) }
 
     val pillClipPath = remember { Path() }
     val props = remember { PixelSpriteCache.getProps() }
-    val activeSprites = remember(controller.activePlan, controller.activePlanTheme) {
-        if (controller.activePlanTheme == SeasonalSceneTheme.WINTER) {
-            controller.activePlan?.characters?.map { PixelSpriteCache.getCharacter(it) }.orEmpty()
-        } else {
-            emptyList()
-        }
+    val currentCast = remember(controller.activePlanTheme) {
+        IslandSceneEngine.buildCast(controller.activePlanTheme)
+    }
+    val incomingTheme = controller.nextTheme
+    val incomingCast = remember(incomingTheme) {
+        incomingTheme?.let { IslandSceneEngine.buildCast(it) }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -199,7 +206,7 @@ fun IslandFrostOverlay(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Automatic seasonal screensaver: starts after 3 min idle and runs until next touch
+    // Idle screensaver launcher: starts after 3 min idle and stays active until user interacts
     LaunchedEffect(holidayAnimationsEnabled, isForeground) {
         if (!holidayAnimationsEnabled || !isForeground) {
             if (!controller.activePlanIsManual) {
@@ -210,17 +217,15 @@ fun IslandFrostOverlay(
 
         var lastHandledInteractionTick = controller.lastInteractionTick
         var waitReferenceMs = controller.lastInteractionMs
-        var nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
 
         while (true) {
             if (controller.lastInteractionTick != lastHandledInteractionTick) {
                 lastHandledInteractionTick = controller.lastInteractionTick
                 waitReferenceMs = controller.lastInteractionMs
-                nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
             }
 
             val elapsed = (controller.currentTimeMs() - waitReferenceMs).coerceAtLeast(0L)
-            val remainingMs = (nextWaitMs - elapsed).coerceAtLeast(0L)
+            val remainingMs = (SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS - elapsed).coerceAtLeast(0L)
             if (remainingMs > 0L) {
                 delay(remainingMs)
                 continue
@@ -231,37 +236,29 @@ fun IslandFrostOverlay(
             val staticMode = isReducedMotionEnabled(context) || isBatterySaverOn(context)
             if (controller.phase == FrostPhase.IDLE) {
                 controller.startNewPlan(isManual = false, staticMode = staticMode)
-                if (staticMode) {
-                    // Hold still frame until user interacts
-                    while (controller.phase != FrostPhase.IDLE &&
-                        controller.lastInteractionTick == lastHandledInteractionTick
-                    ) {
-                        delay(400L)
-                    }
-                    waitReferenceMs = controller.currentTimeMs()
-                    nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
-                } else {
-                    while (controller.phase != FrostPhase.IDLE) {
-                        delay(250L)
-                    }
-                    waitReferenceMs = controller.currentTimeMs()
-                    nextWaitMs = SeasonalFrostConfig.SCREENSAVER_GAP_MS
+                while (controller.phase != FrostPhase.IDLE) {
+                    delay(250L)
                 }
+                waitReferenceMs = controller.currentTimeMs()
+                lastHandledInteractionTick = controller.lastInteractionTick
             } else {
-                delay(500L)
+                delay(400L)
             }
         }
     }
 
-    // Preview / long-press immediate trigger (shows a still frame if reduced motion or battery saver is ON)
+    // Preview / long-press immediate trigger (shows a still frame if reduced motion or Battery Saver is ON)
     LaunchedEffect(controller.manualTriggerTick) {
         if (controller.manualTriggerTick == 0) return@LaunchedEffect
         if (!isForeground) return@LaunchedEffect
         val staticMode = isReducedMotionEnabled(context) || isBatterySaverOn(context)
         val plan = controller.startNewPlan(isManual = true, staticMode = staticMode)
         if (staticMode) {
-            phaseElapsedSec.floatValue = plan.sceneDurationSec * 0.45f
-            frameTimeSec.floatValue = plan.freezeDurationSec + phaseElapsedSec.floatValue
+            val dur = IslandSceneLoop.loopDurationForSeed(plan.seed)
+            sceneElapsedSec.floatValue = dur * 0.40f
+            totalElapsedSec.floatValue = dur * 0.40f
+            bgAlphaState.floatValue = 1f
+            crossfadeProgressState.floatValue = 0f
             delay(STATIC_PREVIEW_HOLD_MS)
             if (controller.activePlan === plan && controller.isStaticFrame) {
                 controller.reset()
@@ -269,56 +266,104 @@ fun IslandFrostOverlay(
         }
     }
 
-    // Frame-accurate animation loop (skipped completely in static mode)
+    // Continuous time-driven loop (skipped completely in static mode)
     LaunchedEffect(controller.activePlan, controller.isStaticFrame) {
         val plan = controller.activePlan ?: return@LaunchedEffect
         if (controller.phase == FrostPhase.IDLE) return@LaunchedEffect
         if (controller.isStaticFrame) {
-            phaseElapsedSec.floatValue = plan.sceneDurationSec * 0.45f
-            frameTimeSec.floatValue = plan.freezeDurationSec + phaseElapsedSec.floatValue
+            val dur = IslandSceneLoop.loopDurationForSeed(plan.seed)
+            sceneElapsedSec.floatValue = dur * 0.40f
+            totalElapsedSec.floatValue = dur * 0.40f
+            bgAlphaState.floatValue = 1f
+            crossfadeProgressState.floatValue = 0f
             return@LaunchedEffect
         }
 
         var startNanos = 0L
-        var phaseStartSec = 0f
-        thawDurationSec = plan.thawDurationSec
-        frameTimeSec.floatValue = 0f
-        phaseElapsedSec.floatValue = 0f
+        var fadeStartSec = 0f
+        var sceneStartSec = 0f
+        var currentLoopDur = IslandSceneLoop.loopDurationForSeed(plan.seed)
+        var currentLoopsTarget = IslandSceneLoop.loopsBeforeSwitch(plan.seed)
+        var switchSeed = plan.seed
+        var crossfadeActive = false
+        var crossfadeStartSec = 0f
+
+        bgAlphaState.floatValue = 0f
+        totalElapsedSec.floatValue = 0f
+        sceneElapsedSec.floatValue = 0f
+        crossfadeProgressState.floatValue = 0f
 
         while (controller.phase != FrostPhase.IDLE && controller.activePlan === plan) {
             withFrameNanos { nowNanos ->
                 if (startNanos == 0L) startNanos = nowNanos
                 val elapsed = (nowNanos - startNanos) / 1_000_000_000f
-                frameTimeSec.floatValue = elapsed
-                val pElapsed = elapsed - phaseStartSec
-                phaseElapsedSec.floatValue = pElapsed
+                totalElapsedSec.floatValue = elapsed
+                val sElapsed = elapsed - sceneStartSec
+                sceneElapsedSec.floatValue = sElapsed
 
                 if (controller.earlyThawRequested &&
                     (controller.phase == FrostPhase.FREEZING || controller.phase == FrostPhase.PLAYING)
                 ) {
                     controller.earlyThawRequested = false
                     controller.phase = FrostPhase.THAWING
-                    thawDurationSec = SeasonalFrostConfig.EARLY_THAW_DURATION_SEC
-                    phaseStartSec = elapsed
-                    phaseElapsedSec.floatValue = 0f
-                } else {
-                    when (controller.phase) {
-                        FrostPhase.FREEZING -> if (pElapsed >= plan.freezeDurationSec) {
+                    fadeStartSec = elapsed
+                    crossfadeActive = false
+                }
+
+                when (controller.phase) {
+                    FrostPhase.FREEZING -> {
+                        val p = ((elapsed - fadeStartSec) / IslandSceneLoop.FADE_IN_OUT_SEC).coerceIn(0f, 1f)
+                        bgAlphaState.floatValue = IslandSceneLoop.smoothStep(p)
+                        if (p >= 1f) {
                             controller.phase = FrostPhase.PLAYING
-                            phaseStartSec = elapsed
-                            phaseElapsedSec.floatValue = 0f
+                            bgAlphaState.floatValue = 1f
                         }
-                        FrostPhase.PLAYING -> if (pElapsed >= plan.sceneDurationSec) {
-                            controller.phase = FrostPhase.THAWING
-                            thawDurationSec = plan.thawDurationSec
-                            phaseStartSec = elapsed
-                            phaseElapsedSec.floatValue = 0f
+                    }
+
+                    FrostPhase.PLAYING -> {
+                        bgAlphaState.floatValue = 1f
+                        if (controller.activePlanIsManual) {
+                            // Preview plays 1 seamless loop then gently fades out over 400ms
+                            if (sElapsed >= currentLoopDur) {
+                                controller.phase = FrostPhase.THAWING
+                                fadeStartSec = elapsed
+                            }
+                        } else {
+                            // Continuous screensaver: frost background stays put, scenes repeat 2-3 loops
+                            // then crossfade ONLY characters & props over 1.5s into the next scene.
+                            val switchAtSec = currentLoopDur * currentLoopsTarget
+                            if (!crossfadeActive && sElapsed >= switchAtSec) {
+                                crossfadeActive = true
+                                crossfadeStartSec = elapsed
+                                controller.nextTheme = IslandSceneLoop.nextScreensaverTheme(controller.activePlanTheme)
+                            }
+                            if (crossfadeActive) {
+                                val cfP = ((elapsed - crossfadeStartSec) / IslandSceneLoop.CROSSFADE_DURATION_SEC)
+                                    .coerceIn(0f, 1f)
+                                crossfadeProgressState.floatValue = IslandSceneLoop.smoothStep(cfP)
+                                if (cfP >= 1f) {
+                                    controller.activePlanTheme = controller.nextTheme ?: controller.activePlanTheme
+                                    controller.nextTheme = null
+                                    crossfadeActive = false
+                                    crossfadeProgressState.floatValue = 0f
+                                    sceneStartSec = elapsed
+                                    switchSeed = switchSeed * 6364136223846793005L + 1442695040888963407L
+                                    currentLoopDur = IslandSceneLoop.loopDurationForSeed(switchSeed)
+                                    currentLoopsTarget = IslandSceneLoop.loopsBeforeSwitch(switchSeed)
+                                }
+                            }
                         }
-                        FrostPhase.THAWING -> if (pElapsed >= thawDurationSec) {
+                    }
+
+                    FrostPhase.THAWING -> {
+                        val p = ((elapsed - fadeStartSec) / IslandSceneLoop.FADE_IN_OUT_SEC).coerceIn(0f, 1f)
+                        bgAlphaState.floatValue = 1f - IslandSceneLoop.smoothStep(p)
+                        if (p >= 1f) {
                             controller.reset()
                         }
-                        FrostPhase.IDLE -> Unit
                     }
+
+                    FrostPhase.IDLE -> Unit
                 }
             }
         }
@@ -327,12 +372,10 @@ fun IslandFrostOverlay(
     val plan = controller.activePlan
     if (plan == null || controller.phase == FrostPhase.IDLE) return
 
-    val theme = controller.activePlanTheme
-    val tintColor = Color(if (isDark) theme.darkTintArgb else theme.lightTintArgb)
-    val rimColor = Color(theme.rimArgb)
-    val isWinter = theme == SeasonalSceneTheme.WINTER
-    val drawAboveClip =
-        (isWinter && plan.sceneType == HolidaySceneType.KITE_DAY) || theme.usesElevatedLayer
+    val activeTheme = controller.activePlanTheme
+    val tintColor = Color(if (isDark) activeTheme.darkTintArgb else activeTheme.lightTintArgb)
+    val rimColor = Color(activeTheme.rimArgb)
+    val loopDur = remember(plan.seed) { IslandSceneLoop.loopDurationForSeed(plan.seed) }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val totalH = size.height
@@ -340,21 +383,20 @@ fun IslandFrostOverlay(
         val islandTop = (totalH - islandHeightPx).coerceAtLeast(0f)
         val islandH = min(islandHeightPx, totalH)
 
-        val pElapsed = phaseElapsedSec.floatValue
-        val totalElapsed = frameTimeSec.floatValue
-        val currentPhase = controller.phase
+        val bgFade = bgAlphaState.floatValue.coerceIn(0f, 1f)
+        if (bgFade <= 0.005f) return@Canvas
 
-        val freezeProgress = when (currentPhase) {
-            FrostPhase.FREEZING -> (pElapsed / plan.freezeDurationSec).coerceIn(0f, 1f)
-            FrostPhase.PLAYING -> 1f
-            FrostPhase.THAWING -> (1f - pElapsed / thawDurationSec).coerceIn(0f, 1f)
-            FrostPhase.IDLE -> 0f
-        }
-        val thawShift = if (currentPhase == FrostPhase.THAWING) {
-            (pElapsed / thawDurationSec).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
+        val cf = crossfadeProgressState.floatValue.coerceIn(0f, 1f)
+        val elapsed = totalElapsedSec.floatValue
+        val sElapsed = sceneElapsedSec.floatValue
+        val phase01 = IslandSceneLoop.loopPhase(sElapsed, loopDur)
+
+        val charScale = IslandSceneLoop.computeIntegerScale(
+            targetHeightPx = targetSpriteHeightPx,
+            islandHeightPx = islandH,
+            safePadYPx = safePadYPx,
+            bitmapHeightPx = IslandSceneLoop.CHARACTER_BITMAP_H,
+        )
 
         pillClipPath.reset()
         pillClipPath.addRoundRect(
@@ -364,131 +406,59 @@ fun IslandFrostOverlay(
             ),
         )
 
-        val originCorner = when (plan.freezeCorner) {
-            FrostCorner.TOP_LEFT -> Offset(0f, islandTop)
-            FrostCorner.TOP_RIGHT -> Offset(islandW, islandTop)
-            FrostCorner.BOTTOM_LEFT -> Offset(0f, islandTop + islandH)
-            FrostCorner.BOTTOM_RIGHT -> Offset(islandW, islandTop + islandH)
-        }
-        val maxDiag = hypot(islandW.toDouble(), islandH.toDouble()).toFloat() * 1.12f
-
         clipPath(pillClipPath) {
-            val veilAlpha = if (currentPhase == FrostPhase.THAWING) freezeProgress * 0.92f else 0.92f
-            val rectTop = if (plan.thawEdge == FrostExit.BOTTOM) islandTop + thawShift * islandH * 0.4f else islandTop
-            val rectLeft = if (plan.thawEdge == FrostExit.RIGHT) thawShift * islandW * 0.25f else 0f
-
-            if (currentPhase == FrostPhase.FREEZING) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tintColor.copy(alpha = 0.80f),
-                            tintColor.copy(alpha = 0.52f),
-                            rimColor.copy(alpha = 0.36f),
-                        ),
-                        center = originCorner,
-                        radius = (maxDiag * freezeProgress).coerceAtLeast(1f),
-                    ),
-                    radius = (maxDiag * freezeProgress).coerceAtLeast(1f),
-                    center = originCorner,
-                )
-            } else {
-                drawRoundRect(
-                    color = tintColor.copy(alpha = veilAlpha * 0.72f),
-                    topLeft = Offset(rectLeft, rectTop),
-                    size = Size(islandW * (1f - thawShift * 0.25f), islandH * (1f - thawShift * 0.25f)),
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                )
-            }
-
-            // Soft inner border glow matching the existing frost pill feel
+            // Subtle cool frost veil (~35% opacity) so nav icons on top stay crisp at 100% opacity
             drawRoundRect(
-                color = rimColor.copy(alpha = (if (isDark) 0.55f else 0.78f) * freezeProgress),
+                color = tintColor.copy(alpha = IslandSceneLoop.FROST_TINT_ALPHA * bgFade),
+                topLeft = Offset(0f, islandTop),
+                size = Size(islandW, islandH),
+                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+            )
+
+            // Delicate inner frost rim
+            drawRoundRect(
+                color = rimColor.copy(alpha = (if (isDark) 0.42f else 0.58f) * bgFade),
                 topLeft = Offset(1.5f, islandTop + 1.5f),
                 size = Size(islandW - 3f, islandH - 3f),
                 cornerRadius = CornerRadius(cornerRadiusPx - 1f, cornerRadiusPx - 1f),
-                style = Stroke(width = 3f),
+                style = Stroke(width = 2.4f),
             )
 
-            // Hairline ice cracks are reserved for Winter / Christmas scenes
-            if (isWinter || theme == SeasonalSceneTheme.CHRISTMAS) {
-                val crackColor = (if (isDark) Color(0xFFE3F5FF) else Color.White).copy(alpha = 0.36f * freezeProgress)
-                for (seg in plan.cracks) {
-                    drawLine(
-                        color = crackColor,
-                        start = Offset(seg.x1 * islandW, islandTop + seg.y1 * islandH),
-                        end = Offset(seg.x2 * islandW, islandTop + seg.y2 * islandH),
-                        strokeWidth = 1.1f,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
+            val outgoingAlpha = (1f - cf) * bgFade
+            IslandSceneEngine.drawScene(
+                scope = this,
+                theme = activeTheme,
+                cast = currentCast,
+                props = props,
+                islandTop = islandTop,
+                islandW = islandW,
+                islandH = islandH,
+                phase01 = phase01,
+                elapsedSec = elapsed,
+                charScale = charScale,
+                safePadXPx = safePadXPx,
+                safePadYPx = safePadYPx,
+                alpha = outgoingAlpha,
+            )
 
-            if (currentPhase == FrostPhase.PLAYING && !drawAboveClip) {
-                if (isWinter) {
-                    FrostSceneDrawers.drawScene(
-                        scope = this,
-                        plan = plan,
-                        sprites = activeSprites,
-                        props = props,
-                        islandLeft = 0f,
-                        islandTop = islandTop,
-                        islandW = islandW,
-                        islandH = islandH,
-                        sceneElapsed = pElapsed,
-                        isDark = isDark,
-                        spriteH = spriteHeightPx,
-                    )
-                } else {
-                    SeasonalSceneDrawers.drawScene(
-                        scope = this,
-                        theme = theme,
-                        seed = plan.seed,
-                        islandTop = islandTop,
-                        islandW = islandW,
-                        islandH = islandH,
-                        elapsed = pElapsed,
-                        duration = plan.sceneDurationSec,
-                        isDark = isDark,
-                    )
-                }
-            }
-        }
-
-        if (currentPhase == FrostPhase.PLAYING && drawAboveClip) {
-            if (isWinter) {
-                FrostSceneDrawers.drawScene(
+            if (incomingTheme != null && incomingCast != null && cf > 0.01f) {
+                val incomingAlpha = cf * bgFade
+                IslandSceneEngine.drawScene(
                     scope = this,
-                    plan = plan,
-                    sprites = activeSprites,
+                    theme = incomingTheme,
+                    cast = incomingCast,
                     props = props,
-                    islandLeft = 0f,
                     islandTop = islandTop,
                     islandW = islandW,
                     islandH = islandH,
-                    sceneElapsed = pElapsed,
-                    isDark = isDark,
-                    spriteH = spriteHeightPx,
-                )
-            } else {
-                SeasonalSceneDrawers.drawScene(
-                    scope = this,
-                    theme = theme,
-                    seed = plan.seed,
-                    islandTop = islandTop,
-                    islandW = islandW,
-                    islandH = islandH,
-                    elapsed = pElapsed,
-                    duration = plan.sceneDurationSec,
-                    isDark = isDark,
+                    phase01 = phase01,
+                    elapsedSec = elapsed,
+                    charScale = charScale,
+                    safePadXPx = safePadXPx,
+                    safePadYPx = safePadYPx,
+                    alpha = incomingAlpha,
                 )
             }
-        }
-
-        if (currentPhase == FrostPhase.FREEZING && freezeProgress > 0.25f) {
-            val sx = islandW * (0.25f + 0.5f * ((plan.seed and 0xFFL) / 255f))
-            val sy = islandTop + islandH * 0.35f
-            val r = 2.5f + 2f * ((totalElapsed * 6f) % 1f)
-            drawCircle(rimColor.copy(alpha = 0.45f * (1f - freezeProgress)), r, Offset(sx, sy))
         }
     }
 }

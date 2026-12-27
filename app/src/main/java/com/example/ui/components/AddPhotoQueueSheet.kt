@@ -208,8 +208,7 @@ fun AddPhotoQueueSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when {

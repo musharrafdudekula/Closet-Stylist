@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -27,6 +30,18 @@ fun BodyTypeIllustration(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
 ) {
+    // Hand-made figure art (BodyTypeArt). Falls back to the simple canvas drawing for unknown types.
+    val art = BodyTypeArt.keyFor(bodyType, gender)?.let { BodyTypeArt.vector(it) }
+    if (art != null) {
+        Image(
+            imageVector = art,
+            contentDescription = "$bodyType body type",
+            modifier = modifier
+                .height(size * 1.7f)
+                .aspectRatio(200f / 420f),
+        )
+        return
+    }
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height

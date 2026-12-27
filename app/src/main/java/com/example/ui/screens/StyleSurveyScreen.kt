@@ -54,12 +54,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.StyleProfile
 import com.example.data.StyleProfileOptions
+import com.example.detection.DetectionMode
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 
-private const val TOTAL_SURVEY_STEPS = 10
+private const val TOTAL_SURVEY_STEPS = 11
 
 /**
- * Full-screen 10-step Style profile survey (one question per screen).
+ * Full-screen 11-step Style profile survey (one question per screen).
  * Every question is optional; Skip advances past the current step, and users can
  * dismiss the full survey via "Skip for now" or return to edit anytime from Profile.
  */
@@ -73,11 +75,14 @@ fun StyleSurveyScreen(
     onClose: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     var draft by remember(initialProfile) { mutableStateOf(initialProfile) }
     var step by remember { mutableIntStateOf(0) }
     var goingForward by remember { mutableStateOf(true) }
+    var activeDetectionMode by remember { mutableStateOf<DetectionMode?>(null) }
 
     val handleBack = {
+        haptics?.softTick()
         if (step > 0) {
             goingForward = false
             step -= 1
@@ -90,6 +95,7 @@ fun StyleSurveyScreen(
 
     val advanceOrSave = {
         if (step < TOTAL_SURVEY_STEPS - 1) {
+            haptics?.softTick()
             goingForward = true
             step += 1
         } else {
@@ -193,7 +199,7 @@ fun StyleSurveyScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
             ) {
                 AnimatedContent(
                     targetState = step,
@@ -209,9 +215,11 @@ fun StyleSurveyScreen(
                             selected = draft.gender,
                             onSelect = { chosen ->
                                 val bodyTypes = StyleProfileOptions.bodyTypesForGender(chosen)
+                                val keepBody = draft.bodyType in bodyTypes
                                 draft = draft.copy(
                                     gender = chosen,
-                                    bodyType = if (draft.bodyType in bodyTypes) draft.bodyType else "",
+                                    bodyType = if (keepBody) draft.bodyType else "",
+                                    bodyTypeSource = if (keepBody) draft.bodyTypeSource else "",
                                 )
                             },
                         )
@@ -232,16 +240,34 @@ fun StyleSurveyScreen(
                         3 -> BodyTypeSurveyStep(
                             gender = draft.gender,
                             selected = draft.bodyType,
-                            onSelect = { draft = draft.copy(bodyType = it) },
+                            source = draft.bodyTypeSource,
+                            onSelect = { chosen ->
+                                draft = draft.copy(
+                                    bodyType = chosen,
+                                    bodyTypeSource = if (chosen.isNotBlank()) StyleProfileOptions.SOURCE_CHOSEN else "",
+                                )
+                            },
+                            onDetectWithPhoto = { activeDetectionMode = DetectionMode.BODY_TYPE },
                         )
-                        4 -> SingleChoiceSurveyStep(
+                        4 -> FaceShapeSurveyStep(
+                            selected = draft.faceShape,
+                            source = draft.faceShapeSource,
+                            onSelect = { chosen ->
+                                draft = draft.copy(
+                                    faceShape = chosen,
+                                    faceShapeSource = if (chosen.isNotBlank()) StyleProfileOptions.SOURCE_CHOSEN else "",
+                                )
+                            },
+                            onDetectWithPhoto = { activeDetectionMode = DetectionMode.FACE_SHAPE },
+                        )
+                        5 -> SingleChoiceSurveyStep(
                             title = "What fit feels most like you?",
                             subtitle = "We'll lean into silhouettes you actually feel great wearing.",
                             options = StyleProfileOptions.FITS,
                             selected = draft.preferredFit,
                             onSelect = { draft = draft.copy(preferredFit = it) },
                         )
-                        5 -> MultiChoiceSurveyStep(
+                        6 -> MultiChoiceSurveyStep(
                             title = "Which styles do you reach for?",
                             subtitle = "Pick as many as you like — mix and match is our favourite.",
                             options = StyleProfileOptions.STYLES,
@@ -252,7 +278,7 @@ fun StyleSurveyScreen(
                                 draft = draft.copy(styles = next)
                             },
                         )
-                        6 -> ColoursSurveyStep(
+                        7 -> ColoursSurveyStep(
                             loved = draft.lovedColours,
                             avoided = draft.avoidedColours,
                             onToggleLoved = { name ->
@@ -278,7 +304,7 @@ fun StyleSurveyScreen(
                                 draft = draft.copy(lovedColours = nextLoved, avoidedColours = nextAvoided)
                             },
                         )
-                        7 -> MultiChoiceSurveyStep(
+                        8 -> MultiChoiceSurveyStep(
                             title = "What are you dressing for most?",
                             subtitle = "Pick all the places you'll ask Momo for outfit ideas.",
                             options = StyleProfileOptions.PURPOSES,
@@ -289,7 +315,7 @@ fun StyleSurveyScreen(
                                 draft = draft.copy(purposes = next)
                             },
                         )
-                        8 -> SingleChoiceSurveyStep(
+                        9 -> SingleChoiceSurveyStep(
                             title = "Budget for new buys (in ₹)?",
                             subtitle = "Whenever Momo spots a missing piece, we'll keep ideas realistic for you.",
                             options = StyleProfileOptions.BUDGETS,
@@ -360,5 +386,22 @@ fun StyleSurveyScreen(
                 }
             }
         }
+    }
+
+    activeDetectionMode?.let { mode ->
+        ShapeDetectionSheet(
+            mode = mode,
+            gender = draft.gender,
+            currentValue = if (mode == DetectionMode.BODY_TYPE) draft.bodyType else draft.faceShape,
+            onConfirm = { shape, source ->
+                draft = if (mode == DetectionMode.BODY_TYPE) {
+                    draft.copy(bodyType = shape, bodyTypeSource = source)
+                } else {
+                    draft.copy(faceShape = shape, faceShapeSource = source)
+                }
+                activeDetectionMode = null
+            },
+            onDismiss = { activeDetectionMode = null },
+        )
     }
 }

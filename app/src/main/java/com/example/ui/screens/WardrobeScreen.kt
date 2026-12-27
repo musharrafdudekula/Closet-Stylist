@@ -91,7 +91,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -101,8 +100,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.LocalHapticsManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -409,8 +408,10 @@ fun WardrobeScreen(
                 .hazeSource(wardrobeHazeState)
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .navigationBarsPadding()
-                .padding(top = GLASS_TOP_BAR_CONTENT_TOP_PADDING, bottom = SCREEN_BOTTOM_EXTRA_PADDING + 64.dp),
+                .padding(
+                    top = GLASS_TOP_BAR_CONTENT_TOP_PADDING,
+                    bottom = com.example.ui.components.navIslandBottomPadding(extra = 72.dp),
+                ),
         ) {
             // Centered Items · Outfits · Favorites switch (22sp semibold / medium muted 60%)
             Box(
@@ -1105,7 +1106,7 @@ private fun WardrobeItemsContent(
     onItemClick: (ClothingItem) -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalHapticsManager.current
     when (itemsState) {
         is UiState.Loading -> {
             Column(
@@ -1409,11 +1410,13 @@ private fun WardrobeItemsContent(
                                 .then(
                                     if (isSelecting) {
                                         Modifier.pointerInput(filteredAndSorted) {
+                                            var lastDragHitId: String? = null
                                             detectDragGesturesAfterLongPress(
                                                 onDragStart = { startOffset ->
                                                     val rootPos = gridOriginInRoot + startOffset
                                                     tileBounds.entries.firstOrNull { it.value.contains(rootPos) }?.key?.let { hitId ->
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        lastDragHitId = hitId
+                                                        haptics?.contextClick()
                                                         onSelectItemId(hitId)
                                                     }
                                                 },
@@ -1421,7 +1424,11 @@ private fun WardrobeItemsContent(
                                                     change.consume()
                                                     val rootPos = gridOriginInRoot + change.position
                                                     tileBounds.entries.firstOrNull { it.value.contains(rootPos) }?.key?.let { hitId ->
-                                                        onSelectItemId(hitId)
+                                                        if (hitId != lastDragHitId) {
+                                                            lastDragHitId = hitId
+                                                            haptics?.tick()
+                                                            onSelectItemId(hitId)
+                                                        }
                                                     }
                                                 },
                                             )
@@ -1464,7 +1471,7 @@ private fun WardrobeItemsContent(
                                                     }
                                                 },
                                                 onLongClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    haptics?.contextClick()
                                                     if (!isSelecting) {
                                                         onEnterSelectionMode()
                                                     }
@@ -1522,7 +1529,7 @@ private fun WardrobeItemsContent(
                                                 else onItemClick(item)
                                             },
                                             onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                haptics?.contextClick()
                                                 if (!isSelecting) onEnterSelectionMode()
                                                 onSelectItemId(item.id)
                                             },
@@ -1592,10 +1599,7 @@ private fun WardrobeItemsContent(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            // QA-16: keep the last line clear of the nav island and gesture bar.
-                            .navigationBarsPadding()
-                            .padding(bottom = 96.dp),
+                            .padding(horizontal = 24.dp),
                     )
                 }
             }
@@ -2122,7 +2126,7 @@ private fun OutfitBoardList(
     onToggleFavoriteLook: (SavedLook) -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalHapticsManager.current
 
     Column(
         modifier = Modifier
@@ -2167,7 +2171,7 @@ private fun OutfitBoardList(
                                 else onLookClick(look)
                             },
                             onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptics?.contextClick()
                                 if (!isSelecting) onEnterSelectionMode()
                                 onToggleLookSelected(look.id)
                             },

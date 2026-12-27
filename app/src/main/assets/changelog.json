@@ -1,0 +1,33 @@
+[
+  {
+    "versionCode": 3,
+    "versionName": "1.0.1",
+    "date": "2026-12-27",
+    "new": [
+      "Style profile survey with hand-drawn body type pictures",
+      "Body and face type detection, done on your phone (photos are never saved)",
+      "New buys: up to 3 pieces within your budget, with Myntra, Amazon and Google Shopping links",
+      "Live weather with a city and date picker for trips",
+      "Smart nudge time, based on when you usually open the app",
+      "Seasonal scenes with festival scenes like Pongal, Diwali and Eid",
+      "Premium haptics across the app",
+      "Wardrobe breakdown charts in Profile",
+      "This What's new screen after every update"
+    ],
+    "improved": [
+      "Fun nudges are on by default",
+      "Island scenes now loop seamlessly with bigger, clearer characters",
+      "Permission requests come one at a time, after the survey",
+      "In-app camera guides for body and face photos",
+      "Content is never hidden behind the nav island",
+      "Quiet hours are now 10 PM to 7 AM",
+      "Still frames when \"Remove animations\" or Battery Saver is on"
+    ],
+    "fixed": [
+      "Style me failing with an App Check error on phones that installed the APK from GitHub",
+      "The same suggestion showing up twice",
+      "Style me retries once if the AI reply is empty, and failed tries no longer count toward your daily limit",
+      "Body and face descriptions being cut off mid-sentence"
+    ]
+  }
+]

@@ -20,6 +20,16 @@ object WeatherClient {
     private const val CONNECT_TIMEOUT_MS = 6_000
     private const val READ_TIMEOUT_MS = 6_000
 
+    suspend fun fetchTodayWeatherForLocation(
+        cityName: String,
+        lat: Double,
+        lon: Double,
+    ): WeatherSnapshot? = withContext(Dispatchers.IO) {
+        if (lat.isNaN() || lon.isNaN()) return@withContext null
+        val displayCity = cityName.trim().ifBlank { "your area" }
+        fetchForecast(displayCity, lat, lon)
+    }
+
     suspend fun fetchTodayWeather(
         settingsStore: NotificationSettingsStore,
         settings: NotificationSettings,

@@ -29,12 +29,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -145,6 +147,7 @@ fun ClosetChip(
     count: Int? = null,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = com.example.ui.LocalHapticsManager.current
     val bg = if (selected) MaterialTheme.colorScheme.primary else colors.card
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else colors.border
@@ -156,7 +159,10 @@ fun ClosetChip(
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, borderColor, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                haptics?.tick()
+                onClick()
+            }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -611,6 +617,7 @@ fun ScreenScaffold(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val systemNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -619,8 +626,7 @@ fun ScreenScaffold(
                 .imePadding()
                 .verticalScroll(scrollState)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .navigationBarsPadding()
-                .padding(top = topExtraPadding, bottom = bottomExtraPadding),
+                .padding(top = topExtraPadding, bottom = bottomExtraPadding + systemNavBottom),
         ) {
             if (showLargeHeader) {
                 // Large header

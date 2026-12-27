@@ -18,10 +18,13 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -73,15 +76,37 @@ import androidx.compose.ui.zIndex
 import com.example.data.AppTab
 import com.example.frost.IslandFrostController
 import com.example.frost.IslandFrostOverlay
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.withTimeoutOrNull
 
 val NAV_BAR_HEIGHT: Dp = 60.dp
 val NAV_BAR_GAP: Dp = 8.dp
-val SCREEN_BOTTOM_EXTRA_PADDING: Dp = NAV_BAR_GAP + NAV_BAR_HEIGHT + 24.dp
+val NAV_ISLAND_CLEARANCE_BASE: Dp = NAV_BAR_GAP + NAV_BAR_HEIGHT + 24.dp
+val SCREEN_BOTTOM_EXTRA_PADDING: Dp = NAV_ISLAND_CLEARANCE_BASE
 val NAV_CTA_BOTTOM_VISIBLE: Dp = NAV_BAR_GAP + NAV_BAR_HEIGHT + 12.dp
 val NAV_CTA_BOTTOM_HIDDEN: Dp = 16.dp
+
+/**
+ * Single shared bottom clearance for every scrollable screen under the floating nav island:
+ * island height + bottom margin + breathing room + optional bottom action height + system nav bar inset.
+ * Kept constant even when the island slides away on scroll so layouts never jump.
+ */
+@Composable
+fun navIslandBottomPadding(extra: Dp = 0.dp): Dp {
+    val systemNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return NAV_ISLAND_CLEARANCE_BASE + extra + systemNavBottom
+}
+
+/**
+ * Single shared bottom clearance for modal bottom sheets (breathing room + system nav bar inset).
+ */
+@Composable
+fun sheetBottomPadding(extra: Dp = 24.dp): Dp {
+    val systemNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return extra + systemNavBottom
+}
 
 private val BadgeRed = Color(0xFFE5484D)
 private val DarkBarBg = Color(0xEB1C1C1F)       // rgb(28 28 31 / 0.92)
@@ -173,6 +198,7 @@ fun ClosetFloatingNavBar(
 ) {
     val colors = ClosetTheme.colors
     val context = LocalContext.current
+    val haptics = LocalHapticsManager.current
     val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
     val effectivelyVisible = isVisible || reducedMotion
 
@@ -257,6 +283,7 @@ fun ClosetFloatingNavBar(
                                         @Suppress("UNREACHABLE_CODE") true
                                     }
                                     if (stillHeld == null) {
+                                        haptics?.contextClick()
                                         frostController.triggerManualMoment()
                                     }
                                 }
@@ -269,6 +296,14 @@ fun ClosetFloatingNavBar(
                     shape = RoundedCornerShape(30.dp),
                     progress = 1f,
                     hazeState = hazeState,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Seasonal frost scene drawn directly behind the nav icons (35% frost tint; icons stay at 100% opacity)
+                IslandFrostOverlay(
+                    controller = frostController,
+                    holidayAnimationsEnabled = holidayAnimationsEnabled && effectivelyVisible,
+                    islandHeight = NAV_BAR_HEIGHT,
+                    isDark = colors.isDark,
                     modifier = Modifier.fillMaxSize(),
                 )
                 BoxWithConstraints(
@@ -313,6 +348,7 @@ fun ClosetFloatingNavBar(
                         role = Role.Tab,
                         testTag = "tab_today",
                         onClick = {
+                            haptics?.tick()
                             frostController.triggerEarlyThaw()
                             onSelectTab(AppTab.TODAY)
                         },
@@ -334,6 +370,7 @@ fun ClosetFloatingNavBar(
                         role = Role.Tab,
                         testTag = "tab_wardrobe",
                         onClick = {
+                            haptics?.tick()
                             frostController.triggerEarlyThaw()
                             onSelectTab(AppTab.WARDROBE)
                         },
@@ -358,6 +395,7 @@ fun ClosetFloatingNavBar(
                         role = Role.Button,
                         testTag = "add_clothes_fab",
                         onClick = {
+                            haptics?.tick()
                             frostController.triggerEarlyThaw()
                             onAddClick()
                         },
@@ -415,6 +453,7 @@ fun ClosetFloatingNavBar(
                         role = Role.Tab,
                         testTag = "tab_looks",
                         onClick = {
+                            haptics?.tick()
                             frostController.triggerEarlyThaw()
                             onSelectTab(AppTab.LOOKS)
                         },
@@ -435,6 +474,7 @@ fun ClosetFloatingNavBar(
                         role = Role.Tab,
                         testTag = "tab_profile",
                         onClick = {
+                            haptics?.tick()
                             frostController.triggerEarlyThaw()
                             onSelectTab(AppTab.PROFILE)
                         },
@@ -482,14 +522,6 @@ fun ClosetFloatingNavBar(
                 }
             }
             }
-            // Seasonal frost overlay drawn in a single Canvas (zero click handling; top headroom for kites)
-            IslandFrostOverlay(
-                controller = frostController,
-                holidayAnimationsEnabled = holidayAnimationsEnabled && effectivelyVisible,
-                islandHeight = NAV_BAR_HEIGHT,
-                isDark = colors.isDark,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }

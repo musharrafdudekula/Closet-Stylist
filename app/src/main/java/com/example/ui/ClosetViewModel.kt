@@ -27,6 +27,7 @@ import com.example.data.ImageUtils
 import com.example.data.ItemImage
 import com.example.data.LocalImageCache
 import com.example.data.MannequinRenderer
+import com.example.data.NewBuySuggestion
 import com.example.data.OnDeviceCutoutEngine
 import com.example.data.OutfitSort
 import com.example.data.PerMinuteRateLimitException
@@ -39,6 +40,7 @@ import com.example.data.SavedLook
 import com.example.data.SharedDailyLimitException
 import com.example.data.StyleProfile
 import com.example.data.StylistMeta
+import com.example.data.SuggestionFilter
 import com.example.data.ToastMessage
 import com.example.data.ToastType
 import com.example.data.UiState
@@ -185,6 +187,12 @@ class ClosetViewModel(
 
     private val _worthAdding = MutableStateFlow<WorthAdding?>(null)
     val worthAdding: StateFlow<WorthAdding?> = _worthAdding.asStateFlow()
+
+    private val _includeNewBuys = MutableStateFlow(false)
+    val includeNewBuys: StateFlow<Boolean> = _includeNewBuys.asStateFlow()
+
+    private val _newBuys = MutableStateFlow<List<NewBuySuggestion>>(emptyList())
+    val newBuys: StateFlow<List<NewBuySuggestion>> = _newBuys.asStateFlow()
 
     private val _meta = MutableStateFlow<StylistMeta?>(null)
     val meta: StateFlow<StylistMeta?> = _meta.asStateFlow()
@@ -656,6 +664,10 @@ class ClosetViewModel(
 
     fun setNotes(value: String) { _notes.value = value.take(300) }
 
+    fun setIncludeNewBuys(include: Boolean) {
+        _includeNewBuys.value = include
+    }
+
     fun styleAroundPiece(itemId: String) {
         _requiredPieceId.value = itemId
         _currentTab.value = AppTab.TODAY
@@ -746,7 +758,9 @@ class ClosetViewModel(
         val currentNotes = _notes.value
         val reqId = _requiredPieceId.value
         val profile = currentProfile()
+        val styleProf = currentStyleProfile()
         val recentLooks = currentLooksList()
+        val useNewBuys = _includeNewBuys.value
 
         _stylistLoading.value = true
         _boopLine.value = null
@@ -754,17 +768,6 @@ class ClosetViewModel(
         _scrollToResultsTick.value += 1
 
         viewModelScope.launch {
-            val quotaRes = repository.incrementUsageOrThrow(UsageKind.STYLE, AiUsageHelper.currentPacificDayKey())
-            if (quotaRes.isFailure) {
-                _stylistLoading.value = false
-                val err = quotaRes.exceptionOrNull()
-                if (err is UserDailyLimitException) {
-                    showToast(err.message ?: "That's all the styling for today.", ToastType.INFO)
-                } else {
-                    showToast("Couldn't check your daily limit. Please try again.", ToastType.ERROR)
-                }
-                return@launch
-            }
             val result = aiService.suggestOutfits(
                 items = items,
                 savedLooks = recentLooks,
@@ -775,14 +778,19 @@ class ClosetViewModel(
                 styleNotes = profile?.styleNotes.orEmpty(),
                 count = 3,
                 requiredItemId = reqId,
-                styleProfilePrompt = currentStyleProfile()?.toStylistPromptBlock().orEmpty(),
+                styleProfilePrompt = styleProf?.toStylistPromptBlock().orEmpty(),
+                includeNewBuys = useNewBuys,
+                budgetHint = styleProf?.budget.orEmpty(),
             )
             _stylistLoading.value = false
             result.onSuccess { res ->
                 _meta.value = StylistMeta(occasion = currentOccasion, weather = currentWeather)
                 _outfits.value = res.outfits
-                _worthAdding.value = res.worthAdding
+                _worthAdding.value = if (useNewBuys) null else res.worthAdding
+                _newBuys.value = if (useNewBuys) res.newBuys else emptyList()
                 _boopLine.value = null
+                // Count against daily styling quota ONLY after a valid outfit response succeeds.
+                repository.incrementUsageOrThrow(UsageKind.STYLE, AiUsageHelper.currentPacificDayKey())
             }.onFailure { err ->
                 if (err is SharedDailyLimitException) {
                     _sharedDailyLimitMessage.value = err.message
@@ -808,18 +816,12 @@ class ClosetViewModel(
         val activeMeta = _meta.value ?: StylistMeta(_occasion.value, _weather.value)
         val items = currentItemsList()
         val profile = currentProfile()
+        val styleProf = currentStyleProfile()
         val recentLooks = currentLooksList()
         val avoid = currentList.map { it.title to it.itemIds }
 
         _regeneratingIndex.value = index
         viewModelScope.launch {
-            val quotaRes = repository.incrementUsageOrThrow(UsageKind.STYLE, AiUsageHelper.currentPacificDayKey())
-            if (quotaRes.isFailure) {
-                _regeneratingIndex.value = null
-                val err = quotaRes.exceptionOrNull()
-                showToast(err?.message ?: "That's all the styling for today.", ToastType.INFO)
-                return@launch
-            }
             val result = aiService.suggestOutfits(
                 items = items,
                 savedLooks = recentLooks,
@@ -831,14 +833,34 @@ class ClosetViewModel(
                 count = 1,
                 requiredItemId = _requiredPieceId.value,
                 avoidLists = avoid,
-                styleProfilePrompt = currentStyleProfile()?.toStylistPromptBlock().orEmpty(),
+                styleProfilePrompt = styleProf?.toStylistPromptBlock().orEmpty(),
+                includeNewBuys = false,
+                budgetHint = styleProf?.budget.orEmpty(),
             )
             _regeneratingIndex.value = null
             result.onSuccess { res ->
                 val replacement = res.outfits.firstOrNull() ?: return@onSuccess
-                _outfits.update { list ->
-                    list.toMutableList().apply { if (index in indices) this[index] = replacement }
+                val updatedOutfits = currentList.toMutableList().apply { if (index in indices) this[index] = replacement }
+                _outfits.value = updatedOutfits
+                val outfitIds = updatedOutfits.flatMap { it.itemIds }.toSet()
+                if (_includeNewBuys.value) {
+                    _worthAdding.value = null
+                    _newBuys.value = SuggestionFilter.filterNewBuys(
+                        candidates = _newBuys.value,
+                        ownedItems = items,
+                        outfitItemIds = outfitIds,
+                        maxCount = 3,
+                    )
+                } else {
+                    _newBuys.value = emptyList()
+                    _worthAdding.value = SuggestionFilter.filterWorthAdding(
+                        worthAdding = _worthAdding.value,
+                        ownedItems = items,
+                        outfitItemIds = outfitIds,
+                    )
                 }
+                // Count against daily styling quota ONLY after a valid outfit response succeeds.
+                repository.incrementUsageOrThrow(UsageKind.STYLE, AiUsageHelper.currentPacificDayKey())
             }.onFailure { err ->
                 if (err is SharedDailyLimitException) {
                     _sharedDailyLimitMessage.value = err.message

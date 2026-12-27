@@ -297,6 +297,9 @@ test("Owner can read/write users/{uid}/profile/style with field validation; othe
     heightCm: 165,
     heightUnit: "cm",
     bodyType: "Pear",
+    bodyTypeSource: "detected",
+    faceShape: "Oval",
+    faceShapeSource: "chosen",
     preferredFit: "Regular",
     styles: ["Smart casual", "Minimal"],
     lovedColours: ["Navy", "Beige"],
@@ -324,12 +327,16 @@ test("Owner can read/write users/{uid}/profile/style with field validation; othe
   await assertFails(aliceStyle.set({ ...validPayload, heightCm: 30 }));
   // Invalid fit rejected
   await assertFails(aliceStyle.set({ ...validPayload, preferredFit: "Ultra tight" }));
+  // Invalid faceShape / source rejected
+  await assertFails(aliceStyle.set({ ...validPayload, faceShape: "Hexagon" }));
+  await assertFails(aliceStyle.set({ ...validPayload, bodyTypeSource: "magic" }));
+  await assertFails(aliceStyle.set({ ...validPayload, faceShapeSource: "guessed" }));
 
   // Valid write, read, update (without optional fields), and delete succeed for owner
   await assertSucceeds(aliceStyle.set(validPayload));
   await assertSucceeds(aliceStyle.get());
 
-  const { heightCm, wantHairstyleSuggestions, ...withoutOptionals } = validPayload;
+  const { heightCm, wantHairstyleSuggestions, bodyTypeSource, faceShape, faceShapeSource, ...withoutOptionals } = validPayload;
   await assertSucceeds(aliceStyle.set({ ...withoutOptionals, updatedAt: new Date(Date.now() - 1000) }));
   await assertSucceeds(aliceStyle.delete());
 });

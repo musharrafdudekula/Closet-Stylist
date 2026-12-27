@@ -14,6 +14,9 @@ data class StyleProfile(
     val heightCm: Int? = null,
     val heightUnit: String = "cm",
     val bodyType: String = "",
+    val bodyTypeSource: String = "",
+    val faceShape: String = "",
+    val faceShapeSource: String = "",
     val preferredFit: String = "",
     val styles: List<String> = emptyList(),
     val lovedColours: List<String> = emptyList(),
@@ -31,6 +34,7 @@ data class StyleProfile(
             ageRange.isNotBlank() ||
             heightCm != null ||
             bodyType.isNotBlank() ||
+            faceShape.isNotBlank() ||
             preferredFit.isNotBlank() ||
             styles.isNotEmpty() ||
             lovedColours.isNotEmpty() ||
@@ -63,6 +67,9 @@ data class StyleProfile(
         if (bodyType.isNotBlank() && !bodyType.equals("Not sure", ignoreCase = true)) {
             add("Body type: $bodyType")
         }
+        if (faceShape.isNotBlank() && !faceShape.equals("Not sure", ignoreCase = true)) {
+            add("Face shape: $faceShape")
+        }
         if (preferredFit.isNotBlank()) {
             add("Preferred fit: $preferredFit")
         }
@@ -86,10 +93,11 @@ data class StyleProfile(
     /** Short one-line summary for Profile > Style profile card. */
     fun summaryLine(): String {
         val parts = mutableListOf<String>()
-        if (preferredFit.isNotBlank()) parts.add("$preferredFit fit")
-        if (styles.isNotEmpty()) parts.add(styles.take(2).joinToString(", "))
-        if (budget.isNotBlank()) parts.add(budget)
-        if (parts.isEmpty() && bodyType.isNotBlank() && bodyType != "Not sure") parts.add(bodyType)
+        if (bodyType.isNotBlank() && bodyType != "Not sure") parts.add(bodyType)
+        if (faceShape.isNotBlank() && faceShape != "Not sure") parts.add("$faceShape face")
+        if (preferredFit.isNotBlank() && parts.size < 2) parts.add("$preferredFit fit")
+        if (styles.isNotEmpty() && parts.size < 2) parts.add(styles.take(2).joinToString(", "))
+        if (budget.isNotBlank() && parts.size < 3) parts.add(budget)
         return when {
             parts.isNotEmpty() -> parts.joinToString(" · ")
             surveyCompleted -> "Skipped for now — tap to personalize"
@@ -104,6 +112,9 @@ data class StyleProfile(
             "ageRange" to ageRange.take(20),
             "heightUnit" to if (heightUnit == "ft") "ft" else "cm",
             "bodyType" to bodyType.take(32),
+            "bodyTypeSource" to bodyTypeSource.takeIf { it in StyleProfileOptions.SHAPE_SOURCES }.orEmpty(),
+            "faceShape" to faceShape.takeIf { it.isEmpty() || it in StyleProfileOptions.FACE_SHAPES }.orEmpty(),
+            "faceShapeSource" to faceShapeSource.takeIf { it in StyleProfileOptions.SHAPE_SOURCES }.orEmpty(),
             "preferredFit" to preferredFit.take(32),
             "styles" to styles.take(12).map { it.take(32) },
             "lovedColours" to lovedColours.take(20).map { it.take(24) },
@@ -160,6 +171,20 @@ object StyleProfileOptions {
         "Female" -> WOMEN_BODY_TYPES
         else -> (WOMEN_BODY_TYPES.dropLast(1) + MEN_BODY_TYPES.dropLast(1)).distinct() + "Not sure"
     }
+
+    val FACE_SHAPES = listOf(
+        "Oval",
+        "Round",
+        "Square",
+        "Heart",
+        "Diamond",
+        "Oblong",
+        "Not sure",
+    )
+
+    const val SOURCE_DETECTED = "detected"
+    const val SOURCE_CHOSEN = "chosen"
+    val SHAPE_SOURCES = setOf("", SOURCE_DETECTED, SOURCE_CHOSEN)
 
     val FITS = listOf("Slim", "Regular", "Relaxed/oversized")
 

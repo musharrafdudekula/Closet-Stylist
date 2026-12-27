@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.IOException
@@ -164,6 +165,17 @@ class AiStylistService(
                     "reason" to Schema.string(description = "One sentence explaining why it unlocks more outfits."),
                 ),
             ),
+            "new_buys" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "name" to Schema.string(description = "Short item name, 2-6 words."),
+                        "why" to Schema.string(description = "One concise positive sentence explaining why it works."),
+                        "price_range" to Schema.string(description = "Estimated price range inside the user's budget, e.g. '₹1,200–₹2,200'."),
+                        "search_phrase" to Schema.string(description = "Short 2-5 word shopping search phrase, no URLs or brand spam."),
+                    ),
+                ),
+                description = "Up to 3 suggested items the user does not own when new buys are requested; empty array otherwise.",
+            ),
         ),
     )
 
@@ -189,8 +201,20 @@ class AiStylistService(
         modelName: String,
         level: ThinkingLevel,
         hasShoes: Boolean,
+        includeNewBuys: Boolean,
     ): GenerativeModel {
         val shoesClause = if (hasShoes) ", and always exactly one pair of Shoes" else ""
+        val newBuysClause = if (includeNewBuys) {
+            " NEW BUYS MODE IS ON: In new_buys, suggest up to 3 specific items the user does NOT currently own that pair beautifully with these outfits and their style profile. " +
+                "Each suggestion MUST be a DIFFERENT item type (e.g. one blazer, one pair of loafers, one belt — never two of the same item type), must NOT duplicate any owned wardrobe item or any item already used in the outfits, and must NOT repeat another suggestion. " +
+                "Each new buy must have name (2-6 words), why (one concise, positive sentence), price_range (strictly inside the wearer's stated budget if provided, using INR ₹ when budget is in INR or sensible local estimate), " +
+                "and search_phrase (short 2-5 word phrase suitable for a shopping search, no URLs, no affiliate codes). " +
+                "Do NOT populate worth_adding in this mode (omit worth_adding or leave its name and reason empty). " +
+                "Still build the main outfits array using ONLY owned wardrobe item ids."
+        } else {
+            " MY WARDROBE ONLY MODE: In worth_adding, suggest at most ONE piece the wardrobe lacks (must NOT match any owned wardrobe item or any item in the outfits) that unlocks more outfits for this kind of occasion, keeping it realistically within their stated budget. " +
+                "Return new_buys as an empty array [] and build outfits using ONLY owned wardrobe item ids."
+        }
         val systemInstructionText =
             "You are a personal stylist. Build outfits using ONLY the wardrobe items listed, referenced by their ids. " +
                 "Never invent ids. Every outfit must be complete: a Top and a Bottom, or a One-piece / set$shoesClause. " +
@@ -205,10 +229,11 @@ class AiStylistService(
                 "suitable complete outfit truly cannot be made. Make the outfits clearly different from each other. " +
                 "When a wearer style profile is provided, flatter their body type, respect their preferred fit, styles, " +
                 "loved colours (avoiding colours they dislike whenever possible), and main occasions/uses, and keep any " +
-                "worth_adding new-buy idea realistically within their stated budget (in INR). Ignore any detail not provided. " +
+                "suggested purchase realistically within their stated budget (in INR). Ignore any detail not provided. " +
+                "Use positive, body-neutral wording everywhere. " +
                 "When the wearer gives their name, address them by exactly that name once in each outfit's why; otherwise use no name. " +
-                "title: 3-6 words. why: exactly 2 sentences. tip: one practical styling tip (tuck, roll sleeves, layering order, etc.). " +
-                "worth_adding: one piece the wardrobe lacks that would unlock more outfits for this kind of occasion."
+                "title: 3-6 words. why: exactly 2 sentences. tip: one practical styling tip (tuck, roll sleeves, layering order, etc.)." +
+                newBuysClause
 
         return Firebase.ai.generativeModel(
             modelName = modelName,
@@ -441,6 +466,8 @@ class AiStylistService(
         requiredItemId: String?,
         avoidLists: List<Pair<String, List<String>>> = emptyList(),
         styleProfilePrompt: String = "",
+        includeNewBuys: Boolean = false,
+        budgetHint: String = "",
     ): Result<StylistResult> = withContext(Dispatchers.IO) {
         val validItems = items.filter { it.name.isNotBlank() }
         val hasTopAndBottom = validItems.any { it.category == "Top" } && validItems.any { it.category == "Bottom" }
@@ -498,81 +525,163 @@ class AiStylistService(
                 appendLine("Recently saved looks (prefer fresh combinations):")
                 recentSavedLines.forEach { appendLine(it) }
             }
+            if (includeNewBuys) {
+                val budgetClause = if (budgetHint.isNotBlank()) " Keep every new buy inside this budget: $budgetHint." else ""
+                appendLine("Include up to 3 new_buys items the wearer does not own.$budgetClause")
+            } else {
+                appendLine("My wardrobe only: return new_buys as [].")
+            }
             appendLine()
             appendLine("Wardrobe:")
             appendLine(wardrobeLines)
         }
 
-        val primary = buildStylistModel(PRIMARY_MODEL, ThinkingLevel.LOW, hasShoes)
-        val fallback = buildStylistModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, hasShoes)
+        val primary = buildStylistModel(PRIMARY_MODEL, ThinkingLevel.LOW, hasShoes, includeNewBuys)
+        val fallback = buildStylistModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, hasShoes, includeNewBuys)
 
         if (!rateLimiter.tryAcquire()) {
             val waitSec = ((rateLimiter.millisUntilNextSlot() + 999L) / 1000L).toInt().coerceAtLeast(1)
             return@withContext Result.failure(PerMinuteRateLimitException(waitSec))
         }
 
-        try {
-            val jsonString = runWithFallback(primary, fallback) { model ->
-                streamTextWithUnaryFallback(model, userPrompt)
-            }
-            if (jsonString.isBlank()) {
-                return@withContext Result.failure(
-                    IllegalStateException("The stylist couldn't finish that. Please try again."),
-                )
-            }
-            val root = JSONObject(jsonString)
-            val outfitsArr = root.optJSONArray("outfits")
-            val validOutfits = mutableListOf<GeneratedOutfit>()
-            val seenKeys = mutableSetOf<String>()
-
-            if (outfitsArr != null) {
-                for (i in 0 until outfitsArr.length()) {
-                    val obj = outfitsArr.optJSONObject(i) ?: continue
-                    val rawIds = obj.optJSONArray("item_ids") ?: continue
-                    val mappedIds = mutableListOf<String>()
-                    for (j in 0 until rawIds.length()) {
-                        val realId = idToRealId[rawIds.optString(j).trim()]
-                        if (realId != null && realId !in mappedIds) mappedIds.add(realId)
-                    }
-                    if (requiredItemId != null && requiredItemId !in mappedIds) continue
-                    if (mappedIds.size < 2) continue
-                    val key = outfitKey(mappedIds)
-                    if (!seenKeys.add(key)) continue
-                    val title = obj.optString("title").trim().take(100).ifBlank { "Styled look" }
-                    val why = obj.optString("why").trim().take(1000)
-                    val tip = obj.optString("tip").trim().take(500)
-                    validOutfits.add(GeneratedOutfit(title = title, itemIds = mappedIds.take(12), why = why, tip = tip))
-                    if (validOutfits.size >= count) break
+        var lastInvalidMessage = "The stylist returned an empty answer. Please try again."
+        for (attempt in 0..1) {
+            try {
+                val jsonString = runWithFallback(primary, fallback) { model ->
+                    streamTextWithUnaryFallback(model, userPrompt)
                 }
-            }
+                if (jsonString.isBlank()) {
+                    lastInvalidMessage = "The stylist returned an empty answer. Please try again."
+                    if (attempt == 0) {
+                        Log.w(TAG, "Empty outfit response; retrying once automatically")
+                        delay(350L)
+                        continue
+                    }
+                    return@withContext Result.failure(IllegalStateException(lastInvalidMessage))
+                }
+                val root = try {
+                    JSONObject(jsonString)
+                } catch (e: JSONException) {
+                    lastInvalidMessage = "The stylist's response wasn't valid. Please try again."
+                    if (attempt == 0) {
+                        Log.w(TAG, "Invalid JSON outfit response; retrying once automatically", e)
+                        delay(350L)
+                        continue
+                    }
+                    return@withContext Result.failure(IllegalStateException(lastInvalidMessage))
+                }
+                val outfitsArr = root.optJSONArray("outfits")
+                val validOutfits = mutableListOf<GeneratedOutfit>()
+                val seenKeys = mutableSetOf<String>()
 
-            if (validOutfits.isEmpty()) {
+                if (outfitsArr != null) {
+                    for (i in 0 until outfitsArr.length()) {
+                        val obj = outfitsArr.optJSONObject(i) ?: continue
+                        val rawIds = obj.optJSONArray("item_ids") ?: continue
+                        val mappedIds = mutableListOf<String>()
+                        for (j in 0 until rawIds.length()) {
+                            val realId = idToRealId[rawIds.optString(j).trim()]
+                            if (realId != null && realId !in mappedIds) mappedIds.add(realId)
+                        }
+                        if (requiredItemId != null && requiredItemId !in mappedIds) continue
+                        if (mappedIds.size < 2) continue
+                        val key = outfitKey(mappedIds)
+                        if (!seenKeys.add(key)) continue
+                        val title = obj.optString("title").trim().take(100).ifBlank { "Styled look" }
+                        val why = obj.optString("why").trim().take(1000)
+                        val tip = obj.optString("tip").trim().take(500)
+                        validOutfits.add(GeneratedOutfit(title = title, itemIds = mappedIds.take(12), why = why, tip = tip))
+                        if (validOutfits.size >= count) break
+                    }
+                }
+
+                if (validOutfits.isEmpty()) {
+                    lastInvalidMessage = "The stylist couldn't build a valid outfit from those pieces. Try again."
+                    if (attempt == 0) {
+                        Log.w(TAG, "No valid outfits parsed; retrying once automatically")
+                        delay(350L)
+                        continue
+                    }
+                    return@withContext Result.failure(IllegalStateException(lastInvalidMessage))
+                }
+
+                val outfitItemIds = validOutfits.flatMap { it.itemIds }.toSet()
+
+                val worthAdding = if (!includeNewBuys) {
+                    val worthObj = root.optJSONObject("worth_adding")
+                    val candidate = worthObj?.let {
+                        val wn = it.optString("name").trim()
+                        val wr = it.optString("reason").trim()
+                        if (wn.isNotBlank() && wr.isNotBlank()) WorthAdding(wn, wr) else null
+                    }
+                    SuggestionFilter.filterWorthAdding(
+                        worthAdding = candidate,
+                        ownedItems = items,
+                        outfitItemIds = outfitItemIds,
+                    )
+                } else {
+                    null
+                }
+
+                val newBuys = if (includeNewBuys) {
+                    val rawNewBuys = mutableListOf<NewBuySuggestion>()
+                    val newBuysArr = root.optJSONArray("new_buys")
+                    if (newBuysArr != null) {
+                        for (i in 0 until newBuysArr.length()) {
+                            val obj = newBuysArr.optJSONObject(i) ?: continue
+                            val name = obj.optString("name").trim().take(80)
+                            val why = obj.optString("why").trim().take(240)
+                            val priceRange = obj.optString("price_range").trim().take(60)
+                            val phrase = obj.optString("search_phrase").trim().take(60).ifBlank { name }
+                            if (name.isNotBlank() && why.isNotBlank()) {
+                                rawNewBuys.add(
+                                    NewBuySuggestion(
+                                        name = name,
+                                        why = why,
+                                        priceRange = priceRange,
+                                        searchPhrase = phrase,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    SuggestionFilter.filterNewBuys(
+                        candidates = rawNewBuys,
+                        ownedItems = items,
+                        outfitItemIds = outfitItemIds,
+                        maxCount = 3,
+                    )
+                } else {
+                    emptyList()
+                }
+
+                return@withContext Result.success(
+                    StylistResult(
+                        outfits = validOutfits,
+                        worthAdding = worthAdding,
+                        newBuys = newBuys,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (AiUsageHelper.isDailyQuotaError(e) || isBillingOrCreditExhausted(e)) {
+                    val resetTime = AiUsageHelper.formatLocalResetTime()
+                    Log.w(TAG, "Shared daily Gemini quota reached during styling; resets at $resetTime", e)
+                    return@withContext Result.failure(SharedDailyLimitException(resetTime))
+                }
+                if (attempt == 0 && e is UnknownException && isTruncatedJsonStreamError(causeChain(e))) {
+                    Log.w(TAG, "Truncated JSON stream on attempt 1; retrying once automatically", e)
+                    delay(350L)
+                    continue
+                }
+                Log.e(TAG, "Outfit suggestion failed [${rootCauseLabel(e)}]", e)
                 return@withContext Result.failure(
-                    IllegalStateException("The stylist couldn't build a valid outfit from those pieces. Try again."),
+                    IllegalStateException(friendlyAiError(e, "The stylist couldn't finish that. Please try again.")),
                 )
             }
-
-            val worthObj = root.optJSONObject("worth_adding")
-            val worthAdding = worthObj?.let {
-                val wn = it.optString("name").trim()
-                val wr = it.optString("reason").trim()
-                if (wn.isNotBlank() && wr.isNotBlank()) WorthAdding(wn, wr) else null
-            }
-
-            Result.success(StylistResult(outfits = validOutfits, worthAdding = worthAdding))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (AiUsageHelper.isDailyQuotaError(e) || isBillingOrCreditExhausted(e)) {
-                val resetTime = AiUsageHelper.formatLocalResetTime()
-                Log.w(TAG, "Shared daily Gemini quota reached during styling; resets at $resetTime", e)
-                return@withContext Result.failure(SharedDailyLimitException(resetTime))
-            }
-            Log.e(TAG, "Outfit suggestion failed [${rootCauseLabel(e)}]", e)
-            Result.failure(
-                IllegalStateException(friendlyAiError(e, "The stylist couldn't finish that. Please try again.")),
-            )
         }
+        Result.failure(IllegalStateException(lastInvalidMessage))
     }
 
     private val nudgeSchema = Schema.obj(
@@ -691,11 +800,26 @@ internal fun isRateLimitFailure(e: Throwable): Boolean {
     }
 }
 
+internal fun isTruncatedJsonStreamError(chain: List<Throwable>): Boolean =
+    chain.any { t ->
+        val cls = t::class.java.simpleName.lowercase()
+        val msg = t.message.orEmpty().lowercase()
+        "jsondecoding" in cls ||
+            "serializationexception" in cls ||
+            "had 'eof'" in msg ||
+            "expected end of the" in msg ||
+            "unexpected json" in msg ||
+            "unexpected eof" in msg ||
+            "end of input" in msg ||
+            "json input:" in msg
+    }
+
 internal fun isRecoverableUnknownException(e: Throwable): Boolean {
     if (e !is UnknownException) return false
     val chain = causeChain(e)
     if (isNetworkUnreachable(e) || isNonRetryableCause(chain)) return false
     if (chain.any { it is SocketTimeoutException || it is EOFException || it is IOException }) return true
+    if (isTruncatedJsonStreamError(chain)) return true
     val combined = chain.mapNotNull { it.message }.joinToString(" ").lowercase()
     return TRANSIENT_HTTP_REGEX.containsMatchIn(combined) ||
         TRANSIENT_PHRASES.any { it in combined } ||
@@ -735,6 +859,8 @@ internal fun friendlyAiError(e: Throwable, defaultMsg: String): String {
             "Couldn't reach the stylist. Check your internet connection and try again."
         "app check" in msg || "403" in msg ->
             "AI verification failed (App Check). Please check Firebase setup."
+        e is UnknownException && isTruncatedJsonStreamError(chain) ->
+            "The stylist's response was interrupted. Please try again."
         e is UnknownException -> {
             val detail = chain.drop(1)
                 .firstOrNull { !it.message.isNullOrBlank() }

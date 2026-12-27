@@ -73,6 +73,9 @@ service cloud.firestore {
         (!('heightCm' in data) || (data.heightCm is int && data.heightCm >= 90 && data.heightCm <= 250)) &&
         data.heightUnit is string && data.heightUnit in ['cm', 'ft'] &&
         data.bodyType is string && data.bodyType.size() <= 32 &&
+        (!('bodyTypeSource' in data) || (data.bodyTypeSource is string && data.bodyTypeSource in ['', 'detected', 'chosen'])) &&
+        (!('faceShape' in data) || (data.faceShape is string && data.faceShape in ['', 'Oval', 'Round', 'Square', 'Heart', 'Diamond', 'Oblong', 'Not sure'])) &&
+        (!('faceShapeSource' in data) || (data.faceShapeSource is string && data.faceShapeSource in ['', 'detected', 'chosen'])) &&
         data.preferredFit is string && data.preferredFit in ['', 'Slim', 'Regular', 'Relaxed/oversized'] &&
         isValidStringList(data.styles, 12) &&
         isValidStringList(data.lovedColours, 20) &&
@@ -226,7 +229,8 @@ service cloud.firestore {
             'hairLength', 'surveyCompleted', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'userId', 'gender', 'ageRange', 'heightCm', 'heightUnit', 'bodyType', 'preferredFit',
+            'userId', 'gender', 'ageRange', 'heightCm', 'heightUnit', 'bodyType', 'bodyTypeSource',
+            'faceShape', 'faceShapeSource', 'preferredFit',
             'styles', 'lovedColours', 'avoidedColours', 'purposes', 'budget',
             'hairLength', 'wantHairstyleSuggestions', 'surveyCompleted', 'updatedAt'
           ]) &&

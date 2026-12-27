@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.closetstylist.vqkmzr"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
+    versionCode = 3
     versionName = "1.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -87,10 +87,10 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -122,6 +122,8 @@ dependencies {
   implementation(libs.androidx.exifinterface)
   implementation(libs.play.services.mlkit.subject.segmentation)
   implementation(libs.mlkit.segmentation.selfie)
+  implementation(libs.mlkit.pose.detection)
+  implementation(libs.mlkit.face.detection)
   implementation(libs.haze)
   implementation(libs.haze.blur)
   // implementation(libs.logging.interceptor)

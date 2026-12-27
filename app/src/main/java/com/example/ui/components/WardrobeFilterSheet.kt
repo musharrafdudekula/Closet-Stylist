@@ -83,8 +83,8 @@ fun WardrobeFilterSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = sheetBottomPadding(20.dp)),
         ) {
             // Header
             Row(
@@ -239,9 +239,7 @@ fun WardrobeFilterSheet(
             HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 12.dp))
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

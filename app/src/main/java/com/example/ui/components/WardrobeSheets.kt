@@ -98,8 +98,7 @@ fun CreateOutfitSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // QA-24: only the form and piece grid scroll; the Save button stays pinned below them.

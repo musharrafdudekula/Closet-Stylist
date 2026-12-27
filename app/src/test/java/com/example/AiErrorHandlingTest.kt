@@ -107,4 +107,16 @@ class AiErrorHandlingTest {
             friendlyAiError(rateLimitErr, "Couldn't finish"),
         )
     }
+
+    @Test
+    fun unknownExceptionWithTruncatedJsonStreamIsRecoverableAndTransient() {
+        val truncated = RuntimeException("Expected end of the object '}', but had 'EOF' instead at path: \$\nJSON input: {")
+        val err = newUnknownException("Something unexpected happened.", truncated)
+        assertTrue(isRecoverableUnknownException(err))
+        assertTrue(isTransientFailure(err))
+        assertEquals(
+            "The stylist's response was interrupted. Please try again.",
+            friendlyAiError(err, "The stylist couldn't finish that. Please try again."),
+        )
+    }
 }

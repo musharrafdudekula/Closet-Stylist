@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,7 +44,9 @@ import com.example.data.StyleColourSwatch
 import com.example.data.StyleProfileOptions
 import com.example.data.cmToFeetInches
 import com.example.data.feetInchesToCm
+import com.example.ui.LocalHapticsManager
 import com.example.ui.components.BodyTypeIllustration
+import com.example.ui.components.FaceShapeIllustration
 import com.example.ui.theme.ClosetTheme
 
 @Composable
@@ -303,16 +307,25 @@ private fun HeightStepperColumn(
 internal fun BodyTypeSurveyStep(
     gender: String,
     selected: String,
+    source: String = "",
     onSelect: (String) -> Unit,
+    onDetectWithPhoto: () -> Unit = {},
 ) {
     val colors = ClosetTheme.colors
     val options = StyleProfileOptions.bodyTypesForGender(gender)
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SurveyStepHeader(
             title = "Which shape feels closest to yours?",
-            subtitle = "Momo uses this just to pick flattering cuts and proportions. Choose Not sure anytime.",
+            subtitle = "Momo uses this to suggest styles that suit you. Choose Not sure anytime — you always have the final say.",
         )
+
+        DetectWithPhotoBanner(
+            label = "Detect body type with a photo",
+            testTag = "survey_detect_body_type_button",
+            onClick = onDetectWithPhoto,
+        )
+
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             options.chunked(2).forEach { rowItems ->
                 Row(
@@ -327,8 +340,12 @@ internal fun BodyTypeSurveyStep(
                         } else {
                             colors.card
                         }
+                        val haptics = LocalHapticsManager.current
                         Surface(
-                            onClick = { onSelect(if (active) "" else shape) },
+                            onClick = {
+                                haptics?.tick()
+                                onSelect(if (active) "" else shape)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 124.dp)
@@ -363,6 +380,9 @@ internal fun BodyTypeSurveyStep(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Center,
                                 )
+                                if (active && source.isNotBlank()) {
+                                    SourcePillBadge(source = source)
+                                }
                             }
                         }
                     }
@@ -372,6 +392,181 @@ internal fun BodyTypeSurveyStep(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun FaceShapeSurveyStep(
+    selected: String,
+    source: String = "",
+    onSelect: (String) -> Unit,
+    onDetectWithPhoto: () -> Unit = {},
+) {
+    val colors = ClosetTheme.colors
+    val options = StyleProfileOptions.FACE_SHAPES
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SurveyStepHeader(
+            title = "What's your face shape?",
+            subtitle = "Helps Momo highlight necklines, collars, and styles that suit you. Totally optional.",
+        )
+
+        DetectWithPhotoBanner(
+            label = "Detect face shape with a photo",
+            testTag = "survey_detect_face_shape_button",
+            onClick = onDetectWithPhoto,
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            options.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    rowItems.forEach { shape ->
+                        val active = selected == shape
+                        val borderColor = if (active) MaterialTheme.colorScheme.primary else colors.border
+                        val bg = if (active) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                        } else {
+                            colors.card
+                        }
+                        val haptics = LocalHapticsManager.current
+                        Surface(
+                            onClick = {
+                                haptics?.tick()
+                                onSelect(if (active) "" else shape)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 124.dp)
+                                .border(if (active) 2.dp else 1.dp, borderColor, RoundedCornerShape(22.dp))
+                                .testTag("face_shape_${shape.lowercase().replace(' ', '_')}"),
+                            shape = RoundedCornerShape(22.dp),
+                            color = bg,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FaceShapeIllustration(
+                                    faceShape = shape,
+                                    strokeColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fillColor = if (active) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    } else {
+                                        colors.muted
+                                    },
+                                    size = 64.dp,
+                                )
+                                Text(
+                                    text = shape,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (active && source.isNotBlank()) {
+                                    SourcePillBadge(source = source)
+                                }
+                            }
+                        }
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectWithPhotoBanner(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val colors = ClosetTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
+            .testTag(testTag),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CameraAlt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = colors.mutedForeground,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "On your phone only · never uploaded or saved",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.mutedForeground,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourcePillBadge(source: String) {
+    val label = when (source) {
+        StyleProfileOptions.SOURCE_DETECTED -> "Detected"
+        StyleProfileOptions.SOURCE_CHOSEN -> "Chosen"
+        else -> return
+    }
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -441,13 +636,17 @@ private fun ColourSwatchChip(
     onClick: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val borderColor = when {
         selected && isAvoid -> MaterialTheme.colorScheme.error
         selected -> MaterialTheme.colorScheme.primary
         else -> colors.border
     }
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptics?.tick()
+            onClick()
+        },
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp)),
@@ -550,9 +749,13 @@ private fun SelectableOptionCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else colors.border
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptics?.tick()
+            onClick()
+        },
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 58.dp)
@@ -601,9 +804,13 @@ private fun SelectableChipCard(
     onClick: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else colors.border
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptics?.tick()
+            onClick()
+        },
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)

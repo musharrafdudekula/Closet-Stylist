@@ -18,13 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -32,10 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,14 +44,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.data.MascotMood
 import com.example.notifications.NotificationSettings
 import com.example.notifications.NudgeFrequency
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 import java.util.Calendar
 
@@ -69,23 +61,16 @@ fun NotificationsCard(
     hasPermission: Boolean = true,
     onToggleNudges: (Boolean) -> Unit,
     onSelectFrequency: (NudgeFrequency) -> Unit,
-    onSaveWeatherCity: (String) -> Unit,
     onToggleAiNudges: (Boolean) -> Unit,
     onToggleTrends: (Boolean) -> Unit,
     onSendTestNudge: () -> Unit,
     onOpenSystemSettings: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val effectiveNudgesEnabled = settings.nudgesEnabled && hasPermission
     val permissionBlocked = !hasPermission && (permissionDenied || settings.nudgesEnabled)
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
-
-    var cityDraft by remember { mutableStateOf(settings.weatherCity) }
-    LaunchedEffect(settings.weatherCity) {
-        cityDraft = settings.weatherCity
-    }
-    val cityDirty = cityDraft.trim() != settings.weatherCity.trim()
 
     val formattedTime = remember(settings.smartHour, settings.smartMinute, context) {
         val cal = Calendar.getInstance().apply {
@@ -144,7 +129,10 @@ fun NotificationsCard(
                 }
                 Switch(
                     checked = effectiveNudgesEnabled,
-                    onCheckedChange = onToggleNudges,
+                    onCheckedChange = { enabled ->
+                        haptics?.toggle(enabled)
+                        onToggleNudges(enabled)
+                    },
                     modifier = Modifier.testTag("notifications_nudges_toggle"),
                 )
             }
@@ -209,7 +197,10 @@ fun NotificationsCard(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clip(CircleShape)
-                                .clickable(enabled = effectiveNudgesEnabled) { onSelectFrequency(freq) }
+                                .clickable(enabled = effectiveNudgesEnabled) {
+                                    haptics?.tick()
+                                    onSelectFrequency(freq)
+                                }
                                 .testTag("notifications_freq_${freq.key}"),
                             shape = CircleShape,
                             color = if (selected) MaterialTheme.colorScheme.primary else colors.muted,
@@ -265,74 +256,6 @@ fun NotificationsCard(
 
             HorizontalDivider(color = colors.border)
 
-            // City for weather
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (effectiveNudgesEnabled) 1f else 0.4f)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedTextField(
-                    enabled = effectiveNudgesEnabled,
-                    value = cityDraft,
-                    onValueChange = { if (it.length <= 60) cityDraft = it },
-                    singleLine = true,
-                    label = { Text("City for weather (optional)") },
-                    placeholder = { Text("e.g. Mumbai", color = colors.mutedForeground) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.LocationCity,
-                            contentDescription = null,
-                            tint = colors.mutedForeground,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = {
-                        AnimatedVisibility(visible = cityDirty) {
-                            IconButton(
-                                onClick = {
-                                    onSaveWeatherCity(cityDraft)
-                                    focusManager.clearFocus()
-                                },
-                                modifier = Modifier.testTag("notifications_save_city_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Save city",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            onSaveWeatherCity(cityDraft)
-                            focusManager.clearFocus()
-                        },
-                    ),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.background,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) /* QA-10 */,
-                        unfocusedBorderColor = colors.inputBorder,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("notifications_city_input"),
-                )
-                Text(
-                    text = "Used only for weather-based suggestions",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.mutedForeground,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-
-            HorizontalDivider(color = colors.border)
-
             // AI-written nudges switch
             Row(
                 modifier = Modifier
@@ -364,7 +287,10 @@ fun NotificationsCard(
                 Switch(
                     enabled = effectiveNudgesEnabled,
                     checked = settings.aiNudgesEnabled,
-                    onCheckedChange = onToggleAiNudges,
+                    onCheckedChange = { enabled ->
+                        haptics?.toggle(enabled)
+                        onToggleAiNudges(enabled)
+                    },
                     modifier = Modifier.testTag("notifications_ai_toggle"),
                 )
             }
@@ -400,7 +326,10 @@ fun NotificationsCard(
                 }
                 Switch(
                     checked = settings.trendsEnabled,
-                    onCheckedChange = onToggleTrends,
+                    onCheckedChange = { enabled ->
+                        haptics?.toggle(enabled)
+                        onToggleTrends(enabled)
+                    },
                     modifier = Modifier.testTag("notifications_trends_toggle"),
                 )
             }

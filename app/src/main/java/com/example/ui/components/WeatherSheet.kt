@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,6 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.LocalHapticsManager
 import com.example.ui.theme.ClosetTheme
 import com.example.weather.CitySearchResult
 import com.example.weather.LiveWeatherClient
@@ -186,6 +186,7 @@ fun WeatherSheet(
     onRetry: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -224,9 +225,8 @@ fun WeatherSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
+                .padding(bottom = sheetBottomPadding(20.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header
@@ -354,7 +354,10 @@ fun WeatherSheet(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onSelectDateOffset(offset) }
+                                    .clickable {
+                                        haptics?.softTick()
+                                        onSelectDateOffset(offset)
+                                    }
                                     .testTag("weather_day_chip_$offset"),
                             ) {
                                 Column(
@@ -466,6 +469,7 @@ fun WeatherSheet(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clickable {
+                                        haptics?.tick()
                                         focusManager.clearFocus()
                                         cityQuery = ""
                                         onSelectCity(city)

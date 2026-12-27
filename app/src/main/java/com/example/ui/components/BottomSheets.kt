@@ -247,8 +247,7 @@ fun OutfitSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -431,8 +430,7 @@ fun DeleteLookSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
         ) {
             Text(
                 text = "Delete this outfit?",
@@ -524,8 +522,7 @@ fun ConfirmBulkDeleteSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
         ) {
             Text(
                 text = title,
@@ -595,8 +592,7 @@ fun ConfirmUnsaveFavoriteSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
         ) {
             Text(
                 text = "Remove from Favorites and Looks?",
@@ -687,8 +683,7 @@ fun EditProfileSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
@@ -905,8 +900,7 @@ fun DeleteAccountSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
@@ -1006,8 +1000,7 @@ fun ChangeEmailSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
@@ -1098,8 +1091,7 @@ fun ChangePasswordSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = sheetBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(

@@ -20,14 +20,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -57,14 +61,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.CATEGORIES
+import com.example.BuildConfig
 import com.example.data.ClothingItem
 import com.example.data.SavedLook
+import com.example.data.StyleProfile
+import com.example.data.StyleProfileOptions
 import com.example.data.UiState
 import com.example.data.UserProfile
 import androidx.compose.foundation.rememberScrollState
 import com.example.notifications.NotificationSettings
 import com.example.notifications.NudgeFrequency
+import com.example.ui.LocalHapticsManager
 import com.example.ui.components.ClosetAvatar
 import com.example.ui.components.GLASS_TOP_BAR_CONTENT_TOP_PADDING
 import com.example.ui.components.NotificationsCard
@@ -74,6 +81,7 @@ import com.example.ui.components.SCREEN_BOTTOM_EXTRA_PADDING
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ShimmerBox
 import com.example.ui.components.VoiceTranscribeIconButton
+import com.example.ui.components.WardrobeAnalyticsCard
 import com.example.ui.theme.ClosetTheme
 
 @Composable
@@ -93,6 +101,7 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
     onOpenFavorites: () -> Unit = {},
+    onOpenItem: (String) -> Unit = {},
     isExempt: Boolean = false,
     styleUsed: Int = 0,
     styleLimit: Int = 15,
@@ -103,15 +112,20 @@ fun ProfileScreen(
     onToggleHolidayAnimations: (Boolean) -> Unit = {},
     seasonalScenesSubtitle: String = "Now: Winter",
     onPreviewSeasonalScene: () -> Unit = {},
+    hapticsEnabled: Boolean = true,
+    onToggleHaptics: (Boolean) -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     styleProfileSummary: String = "Tell Momo your fit, styles & colours",
+    styleProfile: StyleProfile? = null,
     onOpenStyleSurvey: () -> Unit = {},
+    onDetectBodyType: () -> Unit = {},
+    onDetectFaceShape: () -> Unit = {},
     onVoiceError: (String) -> Unit = {},
     notificationSettings: NotificationSettings = NotificationSettings(),
     notificationPermissionDenied: Boolean = false,
     notificationPermissionGranted: Boolean = true,
     onToggleNudges: (Boolean) -> Unit = {},
     onSelectNudgeFrequency: (NudgeFrequency) -> Unit = {},
-    onSaveWeatherCity: (String) -> Unit = {},
     onToggleAiNudges: (Boolean) -> Unit = {},
     onToggleTrendAlerts: (Boolean) -> Unit = {},
     onSendTestNudge: () -> Unit = {},
@@ -119,6 +133,7 @@ fun ProfileScreen(
     onBack: () -> Unit = {},
 ) {
     val colors = ClosetTheme.colors
+    val haptics = LocalHapticsManager.current
     val scrollState = rememberScrollState()
     val profile = (profileState as? UiState.Success)?.data
     val items = (itemsState as? UiState.Success)?.data.orEmpty()
@@ -293,9 +308,8 @@ fun ProfileScreen(
                 }
             }
 
-            // 2b. Style profile survey entry card
+            // 2b. Style profile survey entry card + private shape check shortcuts
             Surface(
-                onClick = onOpenStyleSurvey,
                 modifier = Modifier
                     .fillMaxWidth()
                     .shadow(8.dp, RoundedCornerShape(28.dp))
@@ -303,145 +317,89 @@ fun ProfileScreen(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.card,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Style profile",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenStyleSurvey)
+                            .heightIn(min = 64.dp)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
-                        Text(
-                            text = styleProfileSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.mutedForeground,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Edit style profile",
-                        tint = colors.mutedForeground,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            // 3. Wardrobe stats
-            if (itemsState is UiState.Loading) {
-                ShimmerBox(modifier = Modifier.fillMaxWidth().height(160.dp))
-            } else {
-                val counts = remember(items) {
-                    CATEGORIES.associateWith { cat -> items.count { it.category == cat } }
-                }
-                val maxCount = (counts.values.maxOrNull() ?: 1).coerceAtLeast(1)
-                val sampleCount = items.count { it.sampleItem }
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(8.dp, RoundedCornerShape(28.dp)),
-                    shape = RoundedCornerShape(28.dp),
-                    color = colors.card,
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Wardrobe",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Style profile",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                ),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "${items.size} pieces · ${looks.size} looks",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = styleProfileSummary,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = colors.mutedForeground,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(Modifier.height(16.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CATEGORIES.forEach { cat ->
-                                val c = counts[cat] ?: 0
-                                val fraction by animateFloatAsState(
-                                    targetValue = c.toFloat() / maxCount.toFloat(),
-                                    animationSpec = tween(500),
-                                    label = "bar_$cat",
-                                )
-                                Column {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = cat,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = c.toString(),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.mutedForeground,
-                                        )
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.muted),
-                                    ) {
-                                        if (fraction > 0f) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                                                    .height(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Edit style profile",
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
 
-                        if (sampleCount > 0) {
-                            Spacer(Modifier.height(20.dp))
-                            Button(
-                                onClick = onRemoveSampleItems,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.muted,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                            ) {
-                                val label = if (sampleCount == 1) "Remove 1 sample item" else "Remove $sampleCount sample items"
-                                Text(label, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
+                    HorizontalDivider(
+                        color = colors.border.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ProfileShapeCheckChip(
+                            icon = Icons.Rounded.AccessibilityNew,
+                            title = if (styleProfile?.bodyType.isNullOrBlank()) "Body type" else styleProfile!!.bodyType,
+                            sourceLabel = shapeSourceTag(styleProfile?.bodyType.orEmpty(), styleProfile?.bodyTypeSource.orEmpty()),
+                            onClick = onDetectBodyType,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_detect_body_type"),
+                        )
+                        ProfileShapeCheckChip(
+                            icon = Icons.Rounded.Face,
+                            title = if (styleProfile?.faceShape.isNullOrBlank()) "Face shape" else styleProfile!!.faceShape,
+                            sourceLabel = shapeSourceTag(styleProfile?.faceShape.orEmpty(), styleProfile?.faceShapeSource.orEmpty()),
+                            onClick = onDetectFaceShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_detect_face_shape"),
+                        )
                     }
                 }
+            }
+
+            // 3. Wardrobe breakdown charts (category, color, most worn)
+            if (itemsState is UiState.Loading) {
+                ShimmerBox(modifier = Modifier.fillMaxWidth().height(260.dp))
+            } else {
+                WardrobeAnalyticsCard(
+                    items = items,
+                    looksCount = looks.size,
+                    onRemoveSampleItems = onRemoveSampleItems,
+                    onItemClick = onOpenItem,
+                )
             }
 
             // 3b. Today's AI use card (exempt users see no counters)
@@ -589,7 +547,10 @@ fun ProfileScreen(
                         )
                     }
                     TextButton(
-                        onClick = onPreviewSeasonalScene,
+                        onClick = {
+                            haptics?.tick()
+                            onPreviewSeasonalScene()
+                        },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("seasonal_scenes_preview_button"),
@@ -601,8 +562,59 @@ fun ProfileScreen(
                     }
                     Switch(
                         checked = holidayAnimationsEnabled,
-                        onCheckedChange = onToggleHolidayAnimations,
+                        onCheckedChange = { enabled ->
+                            haptics?.toggle(enabled)
+                            onToggleHolidayAnimations(enabled)
+                        },
                         modifier = Modifier.testTag("seasonal_scenes_toggle"),
+                    )
+                }
+            }
+
+            // 3b-ii. Haptics toggle
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(28.dp)),
+                shape = RoundedCornerShape(28.dp),
+                color = colors.card,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Vibration,
+                        contentDescription = null,
+                        tint = colors.mutedForeground,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Haptics",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Subtle touch feedback across taps and saves",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.mutedForeground,
+                        )
+                    }
+                    Switch(
+                        checked = hapticsEnabled,
+                        onCheckedChange = { enabled ->
+                            haptics?.enabled = enabled
+                            if (enabled) haptics?.toggle(true)
+                            onToggleHaptics(enabled)
+                        },
+                        modifier = Modifier.testTag("haptics_toggle"),
                     )
                 }
             }
@@ -614,7 +626,6 @@ fun ProfileScreen(
                 hasPermission = notificationPermissionGranted,
                 onToggleNudges = onToggleNudges,
                 onSelectFrequency = onSelectNudgeFrequency,
-                onSaveWeatherCity = onSaveWeatherCity,
                 onToggleAiNudges = onToggleAiNudges,
                 onToggleTrends = onToggleTrendAlerts,
                 onSendTestNudge = onSendTestNudge,
@@ -770,21 +781,59 @@ fun ProfileScreen(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.card,
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "About",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Closet Stylist",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.mutedForeground,
-                    )
-                    OpenMeteoAttributionLink()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "About",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Closet Stylist · Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedForeground,
+                            modifier = Modifier.testTag("profile_version_label"),
+                        )
+                        OpenMeteoAttributionLink()
+                    }
+                    HorizontalDivider(color = colors.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                haptics?.tick()
+                                onOpenWhatsNew()
+                            }
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .testTag("profile_whats_new_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "What's new",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.mutedForeground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
 
@@ -827,3 +876,63 @@ fun ProfileScreen(
         }
     }
 }
+
+private fun shapeSourceTag(value: String, source: String): String {
+    if (value.isBlank()) return "Private check"
+    return when (source) {
+        StyleProfileOptions.SOURCE_DETECTED -> "Detected"
+        StyleProfileOptions.SOURCE_CHOSEN -> "Chosen"
+        else -> "Tap to check"
+    }
+}
+
+@Composable
+private fun ProfileShapeCheckChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    sourceLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ClosetTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 52.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.muted.copy(alpha = 0.7f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = sourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.mutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+

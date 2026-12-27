@@ -175,9 +175,17 @@ data class StylistMeta(
     val weather: String?,
 )
 
+data class NewBuySuggestion(
+    val name: String,
+    val why: String,
+    val priceRange: String,
+    val searchPhrase: String,
+)
+
 data class StylistResult(
     val outfits: List<GeneratedOutfit>,
     val worthAdding: WorthAdding?,
+    val newBuys: List<NewBuySuggestion> = emptyList(),
 )
 
 data class TagResult(

@@ -58,6 +58,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AppTab
+import com.example.data.ChangelogEntry
+import com.example.data.ChangelogParser
+import com.example.data.ChangelogStore
 import com.example.data.ClosetRepository
 import com.example.data.GeneratedOutfit
 import com.example.data.OtpClient
@@ -78,6 +81,9 @@ import com.example.notifications.NotificationSettings
 import com.example.notifications.NotificationSettingsStore
 import com.example.notifications.NudgeScheduler
 import com.example.ui.ClosetViewModel
+import com.example.ui.HapticsSettingsStore
+import com.example.ui.LocalHapticsManager
+import com.example.ui.rememberHapticsManager
 import com.example.ui.components.AddPhotoQueueSheet
 import com.example.ui.components.ChangeEmailSheet
 import com.example.ui.components.ChangePasswordSheet
@@ -100,10 +106,13 @@ import com.example.ui.components.NotificationExplanationDialog
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.OutfitSheet
 import com.example.ui.components.WeatherSheet
+import com.example.ui.components.WhatsNewSheet
 import com.example.data.StyleProfile
+import com.example.detection.DetectionMode
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ItemDetailScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ShapeDetectionSheet
 import com.example.ui.screens.StyleSurveyScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.WardrobeScreen
@@ -123,6 +132,7 @@ import com.google.firebase.auth.auth
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private data class NotificationRouteRequest(
@@ -237,6 +247,9 @@ private fun ClosetAppRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val hapticsStore = remember(context) { HapticsSettingsStore(context) }
+    val hapticsEnabled by hapticsStore.hapticsEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val hapticsManager = rememberHapticsManager(enabled = hapticsEnabled)
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -266,39 +279,45 @@ private fun ClosetAppRoot(
         }
     }
 
-    if (user == null || requiresVerification) {
-        AuthScreen(
-            pendingVerificationEmail = if (requiresVerification) user?.email else null,
-            onAuthSuccess = {
-                val refreshed = Firebase.auth.currentUser
-                currentUser = refreshed
-                if (refreshed != null && !needsEmailVerification(refreshed)) {
-                    serverOtpVerifiedUid = refreshed.uid
-                }
-            },
-            onEmailVerified = {
-                val refreshed = Firebase.auth.currentUser
-                serverOtpVerifiedUid = refreshed?.uid
-                currentUser = refreshed
-            },
-            onSignOutPending = {
-                signOutUser(credentialManager, scope) {
-                    serverOtpVerifiedUid = null
-                    currentUser = null
-                }
-            },
-        )
-    } else {
-        key(user.uid) {
-            ClosetAppShell(
-                uid = user.uid,
-                email = user.email.orEmpty(),
-                intentData = intentData,
-                onConsumeIntentData = onConsumeIntentData,
-                notificationRoute = notificationRoute,
-                onConsumeNotificationRoute = onConsumeNotificationRoute,
-                onRegisterFrostController = onRegisterFrostController,
+    CompositionLocalProvider(LocalHapticsManager provides hapticsManager) {
+        if (user == null || requiresVerification) {
+            AuthScreen(
+                pendingVerificationEmail = if (requiresVerification) user?.email else null,
+                onAuthSuccess = {
+                    val refreshed = Firebase.auth.currentUser
+                    currentUser = refreshed
+                    if (refreshed != null && !needsEmailVerification(refreshed)) {
+                        serverOtpVerifiedUid = refreshed.uid
+                    }
+                },
+                onEmailVerified = {
+                    val refreshed = Firebase.auth.currentUser
+                    serverOtpVerifiedUid = refreshed?.uid
+                    currentUser = refreshed
+                },
+                onSignOutPending = {
+                    signOutUser(credentialManager, scope) {
+                        serverOtpVerifiedUid = null
+                        currentUser = null
+                    }
+                },
             )
+        } else {
+            key(user.uid) {
+                ClosetAppShell(
+                    uid = user.uid,
+                    email = user.email.orEmpty(),
+                    hapticsEnabled = hapticsEnabled,
+                    onToggleHaptics = { enabled ->
+                        scope.launch { hapticsStore.setHapticsEnabled(enabled) }
+                    },
+                    intentData = intentData,
+                    onConsumeIntentData = onConsumeIntentData,
+                    notificationRoute = notificationRoute,
+                    onConsumeNotificationRoute = onConsumeNotificationRoute,
+                    onRegisterFrostController = onRegisterFrostController,
+                )
+            }
         }
     }
 }
@@ -318,6 +337,8 @@ private data class OutfitDetailTarget(
 private fun ClosetAppShell(
     uid: String,
     email: String,
+    hapticsEnabled: Boolean = true,
+    onToggleHaptics: (Boolean) -> Unit = {},
     intentData: Uri? = null,
     onConsumeIntentData: () -> Unit = {},
     notificationRoute: NotificationRouteRequest? = null,
@@ -327,6 +348,7 @@ private fun ClosetAppShell(
     val context = LocalContext.current
     val application = context.applicationContext as Application
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticsManager.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val notificationStore = remember(context) { NotificationSettingsStore(context) }
     val notificationSettingsOrNull by notificationStore.settingsFlow.collectAsStateWithLifecycle(
@@ -410,6 +432,8 @@ private fun ClosetAppShell(
     val notes by vm.notes.collectAsStateWithLifecycle()
     val outfits by vm.outfits.collectAsStateWithLifecycle()
     val worthAdding by vm.worthAdding.collectAsStateWithLifecycle()
+    val includeNewBuys by vm.includeNewBuys.collectAsStateWithLifecycle()
+    val newBuys by vm.newBuys.collectAsStateWithLifecycle()
     val meta by vm.meta.collectAsStateWithLifecycle()
     val stylistLoading by vm.stylistLoading.collectAsStateWithLifecycle()
     val regeneratingIndex by vm.regeneratingIndex.collectAsStateWithLifecycle()
@@ -501,6 +525,18 @@ private fun ClosetAppShell(
     var showStyleSurvey by rememberSaveable { mutableStateOf(false) }
     var styleSurveyFromProfile by rememberSaveable { mutableStateOf(false) }
     var savingStyleSurvey by remember { mutableStateOf(false) }
+    var activeProfileDetectionMode by remember { mutableStateOf<DetectionMode?>(null) }
+    var styleSurveyCompletedLocal by rememberSaveable(uid) { mutableStateOf(false) }
+    var shownAutoPromptThisLaunch by rememberSaveable(uid) { mutableStateOf(false) }
+    val changelogStore = remember(context) { ChangelogStore(context) }
+    val changelogEntries = remember(context) { ChangelogParser.loadFromAssets(context) }
+    val lastSeenVersionCodeOrLoading by remember(changelogStore) {
+        changelogStore.lastSeenVersionCodeFlow.map { it ?: -1 }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    var whatsNewEntriesToShow by remember { mutableStateOf<List<ChangelogEntry>>(emptyList()) }
+    var whatsNewTitleVersion by remember { mutableStateOf(BuildConfig.VERSION_NAME) }
+    var showWhatsNewSheet by rememberSaveable { mutableStateOf(false) }
+    var handledAutoWhatsNewThisLaunch by rememberSaveable(uid) { mutableStateOf(false) }
     val hasEmailAuth = remember(uid) { isEmailPasswordUser() }
 
     val itemsList = (itemsState as? UiState.Success)?.data.orEmpty()
@@ -640,39 +676,58 @@ private fun ClosetAppShell(
     // Open Style profile survey automatically right after sign-up, or once on next launch
     // for existing users without a saved style profile.
     val styleSurveyPrefKey = "style_survey_prompted_$uid"
+    val surveyResolved = styleProfileState is UiState.Success && (
+        (styleProfileState as UiState.Success).data != null ||
+            styleSurveyCompletedLocal ||
+            uiPrefs.getBoolean(styleSurveyPrefKey, false)
+        )
     LaunchedEffect(styleProfileState) {
         val loaded = styleProfileState as? UiState.Success ?: return@LaunchedEffect
-        if (loaded.data == null && !showStyleSurvey && !uiPrefs.getBoolean(styleSurveyPrefKey, false)) {
+        if (loaded.data == null && !showStyleSurvey && !styleSurveyCompletedLocal && !uiPrefs.getBoolean(styleSurveyPrefKey, false)) {
             styleSurveyFromProfile = false
             showStyleSurvey = true
         }
     }
 
-    // On Android 13+, ask once after sign-up finishes (inside the app, never on AuthScreen).
+    val isNotificationPromptPending = remember(
+        notificationSettingsOrNull,
+        hasNotificationPermission,
+    ) {
+        val loaded = notificationSettingsOrNull ?: return@remember false
+        NotificationSettingsStore.shouldShowPostSignUpNotificationPrompt(
+            isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            hasPermission = hasNotificationPermission,
+            settings = loaded,
+        )
+    }
+
+    // On Android 13+, ask once AFTER the style survey is saved or skipped (never on AuthScreen, never stacked).
     LaunchedEffect(
-        notificationSettingsOrNull?.askedPostSignUpPrompt,
-        notificationSettingsOrNull?.askedFirstItemPrompt,
-        notificationSettingsOrNull?.nudgesEnabled,
+        surveyResolved,
+        isNotificationPromptPending,
         hasNotificationPermission,
         showStyleSurvey,
+        showLocationExplanationDialog,
+        showWeatherSheet,
+        shownAutoPromptThisLaunch,
     ) {
+        if (!surveyResolved || showStyleSurvey || showLocationExplanationDialog || showWeatherSheet || shownAutoPromptThisLaunch) {
+            return@LaunchedEffect
+        }
         val loadedSettings = notificationSettingsOrNull ?: return@LaunchedEffect
-        if (showStyleSurvey) return@LaunchedEffect
-        if (
-            NotificationSettingsStore.shouldShowPostSignUpNotificationPrompt(
-                isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
-                hasPermission = hasNotificationPermission,
-                settings = loadedSettings,
-            )
-        ) {
-            delay(600L)
+        if (isNotificationPromptPending) {
+            delay(700L)
             val stillNeedsPrompt = !showStyleSurvey &&
+                !showLocationExplanationDialog &&
+                !showWeatherSheet &&
+                !shownAutoPromptThisLaunch &&
                 NotificationSettingsStore.shouldShowPostSignUpNotificationPrompt(
                     isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                     hasPermission = NotificationChannels.hasNotificationPermission(context),
                     settings = loadedSettings,
                 )
             if (stillNeedsPrompt) {
+                shownAutoPromptThisLaunch = true
                 pendingActionAfterPermission = {
                     scope.launch {
                         notificationStore.setPermissionDenied(false)
@@ -785,26 +840,41 @@ private fun ClosetAppShell(
         frostController.updateActiveTheme(activeSeasonalState.activeTheme)
     }
 
-    // First time Home loads, ask once for approximate location (after survey & notification dialog)
+    // First time Today loads, ask once for approximate location (only after survey & notifications; never back-to-back).
     LaunchedEffect(
         currentTab,
+        surveyResolved,
+        isNotificationPromptPending,
         storedWeatherOrNull?.selection?.mode,
         storedWeatherOrNull?.selection?.askedLocationPermission,
         hasLocationPermission,
         showNotifExplanationDialog,
         showStyleSurvey,
+        showWeatherSheet,
+        isPostSignUpPrompt,
+        shownAutoPromptThisLaunch,
     ) {
+        if (!surveyResolved || showStyleSurvey || showNotifExplanationDialog || showWeatherSheet || isPostSignUpPrompt || isNotificationPromptPending || shownAutoPromptThisLaunch) {
+            return@LaunchedEffect
+        }
         val loaded = storedWeatherOrNull ?: return@LaunchedEffect
         if (
             currentTab == AppTab.TODAY &&
-            !showStyleSurvey &&
-            !showNotifExplanationDialog &&
             loaded.selection.mode == WeatherMode.AUTO &&
             !loaded.selection.askedLocationPermission &&
             !hasLocationPermission
         ) {
-            delay(500L)
-            if (!showStyleSurvey && !showNotifExplanationDialog && !LocationHelper.hasCoarseLocationPermission(context)) {
+            delay(700L)
+            if (
+                currentTab == AppTab.TODAY &&
+                !showStyleSurvey &&
+                !showNotifExplanationDialog &&
+                !showWeatherSheet &&
+                !isPostSignUpPrompt &&
+                !shownAutoPromptThisLaunch &&
+                !LocationHelper.hasCoarseLocationPermission(context)
+            ) {
+                shownAutoPromptThisLaunch = true
                 showLocationExplanationDialog = true
                 scope.launch { weatherStore.setAskedLocationPermission(true) }
             }
@@ -948,9 +1018,84 @@ private fun ClosetAppShell(
         showChangePasswordSheet ||
         showNotifExplanationDialog ||
         showLocationExplanationDialog ||
-        showWeatherSheet
+        showWeatherSheet ||
+        showWhatsNewSheet
     val selectedItem = remember(selectedItemId, itemsList) {
         selectedItemId?.let { id -> itemsList.firstOrNull { it.id == id } }
+    }
+
+    // Play a subtle reject haptic whenever an error toast is shown.
+    LaunchedEffect(toast?.id) {
+        if (toast?.type == ToastType.ERROR) {
+            haptics?.reject()
+        }
+    }
+
+    // "What's new" popup: never show on fresh installs (just record current version),
+    // and after updates show once on Today after survey and permission prompts are done.
+    LaunchedEffect(
+        lastSeenVersionCodeOrLoading,
+        surveyResolved,
+        isNotificationPromptPending,
+        showStyleSurvey,
+        showNotifExplanationDialog,
+        showLocationExplanationDialog,
+        showWeatherSheet,
+        shownAutoPromptThisLaunch,
+        currentTab,
+        selectedItem,
+        activeProfileDetectionMode,
+        anySheetOpen,
+        handledAutoWhatsNewThisLaunch,
+    ) {
+        val lastSeen = lastSeenVersionCodeOrLoading ?: return@LaunchedEffect
+        val installed = BuildConfig.VERSION_CODE
+        if (lastSeen == -1) {
+            changelogStore.saveLastSeenVersionCode(installed)
+            handledAutoWhatsNewThisLaunch = true
+            return@LaunchedEffect
+        }
+        if (installed <= lastSeen || handledAutoWhatsNewThisLaunch) {
+            return@LaunchedEffect
+        }
+        val newerEntries = ChangelogParser.entriesToShowAfterUpdate(changelogEntries, lastSeen, installed)
+        if (newerEntries.isEmpty()) {
+            changelogStore.saveLastSeenVersionCode(installed)
+            handledAutoWhatsNewThisLaunch = true
+            return@LaunchedEffect
+        }
+        if (
+            !surveyResolved ||
+            showStyleSurvey ||
+            isNotificationPromptPending ||
+            showNotifExplanationDialog ||
+            showLocationExplanationDialog ||
+            showWeatherSheet ||
+            shownAutoPromptThisLaunch ||
+            currentTab != AppTab.TODAY ||
+            selectedItem != null ||
+            activeProfileDetectionMode != null ||
+            anySheetOpen
+        ) {
+            return@LaunchedEffect
+        }
+        delay(500L)
+        if (
+            !showStyleSurvey &&
+            !showNotifExplanationDialog &&
+            !showLocationExplanationDialog &&
+            !showWeatherSheet &&
+            currentTab == AppTab.TODAY &&
+            selectedItem == null &&
+            activeProfileDetectionMode == null &&
+            !showWhatsNewSheet &&
+            !handledAutoWhatsNewThisLaunch
+        ) {
+            handledAutoWhatsNewThisLaunch = true
+            whatsNewTitleVersion = newerEntries.first().versionName
+            whatsNewEntriesToShow = newerEntries
+            showWhatsNewSheet = true
+        }
     }
 
     // Highlight Looks tab when Wardrobe is showing Outfits or Favorites
@@ -1076,6 +1221,31 @@ private fun ClosetAppShell(
                             showVoiceSheet = true
                         },
                         onVoiceError = { msg -> vm.showToast(msg, ToastType.ERROR) },
+                        includeNewBuys = includeNewBuys,
+                        onToggleIncludeNewBuys = vm::setIncludeNewBuys,
+                        newBuys = newBuys,
+                        userCountryCode = remember(
+                            activeWeatherSelection.country,
+                            activeWeatherSelection.mode,
+                            storedDeviceLocation?.countryCode,
+                            context,
+                        ) {
+                            val weatherCityCountry = when (activeWeatherSelection.mode) {
+                                com.example.weather.WeatherMode.CUSTOM_CITY ->
+                                    activeWeatherSelection.country.ifBlank { storedDeviceLocation?.countryCode.orEmpty() }
+                                else ->
+                                    storedDeviceLocation?.countryCode.orEmpty()
+                            }
+                            val tm = runCatching {
+                                context.getSystemService(android.telephony.TelephonyManager::class.java)
+                            }.getOrNull()
+                            com.example.data.resolveShoppingCountryCode(
+                                weatherCityCountry = weatherCityCountry,
+                                simCountry = runCatching { tm?.simCountryIso }.getOrNull(),
+                                networkCountry = runCatching { tm?.networkCountryIso }.getOrNull(),
+                                localeCountry = java.util.Locale.getDefault().country,
+                            )
+                        },
                     )
 
                     AppTab.WARDROBE, AppTab.LOOKS -> WardrobeScreen(
@@ -1182,6 +1352,9 @@ private fun ClosetAppShell(
                             navBarVisible = true
                             vm.openFavoritesSection()
                         },
+                        onOpenItem = { itemId ->
+                            selectedItemId = itemId
+                        },
                         isExempt = isExempt,
                         styleUsed = todayUsage.style,
                         styleLimit = usageLimits.styleDaily,
@@ -1197,11 +1370,29 @@ private fun ClosetAppShell(
                         onPreviewSeasonalScene = {
                             frostController.triggerPreview()
                         },
+                        hapticsEnabled = hapticsEnabled,
+                        onToggleHaptics = onToggleHaptics,
+                        onOpenWhatsNew = {
+                            val entries = ChangelogParser.entriesForCurrentVersion(
+                                changelogEntries,
+                                BuildConfig.VERSION_CODE,
+                            )
+                            whatsNewTitleVersion = entries.firstOrNull()?.versionName ?: BuildConfig.VERSION_NAME
+                            whatsNewEntriesToShow = entries
+                            showWhatsNewSheet = true
+                        },
                         styleProfileSummary = (styleProfileState as? UiState.Success)?.data?.summaryLine()
                             ?: "Tell Momo your fit, styles & colours",
+                        styleProfile = (styleProfileState as? UiState.Success)?.data,
                         onOpenStyleSurvey = {
                             styleSurveyFromProfile = true
                             showStyleSurvey = true
+                        },
+                        onDetectBodyType = {
+                            activeProfileDetectionMode = DetectionMode.BODY_TYPE
+                        },
+                        onDetectFaceShape = {
+                            activeProfileDetectionMode = DetectionMode.FACE_SHAPE
                         },
                         onVoiceError = { msg -> vm.showToast(msg, ToastType.ERROR) },
                         notificationSettings = notificationSettings,
@@ -1223,17 +1414,6 @@ private fun ClosetAppShell(
                         },
                         onSelectNudgeFrequency = { freq ->
                             scope.launch { notificationStore.setFrequency(freq) }
-                        },
-                        onSaveWeatherCity = { city ->
-                            scope.launch {
-                                notificationStore.setWeatherCity(city)
-                                val msg = if (city.trim().isBlank()) {
-                                    "Weather city cleared"
-                                } else {
-                                    "Weather city saved"
-                                }
-                                vm.showToast(msg, ToastType.SUCCESS)
-                            }
                         },
                         onToggleAiNudges = { enabled ->
                             scope.launch { notificationStore.setAiNudgesEnabled(enabled) }
@@ -1267,7 +1447,7 @@ private fun ClosetAppShell(
                 avatarStyleIndex = currentProfileData?.avatarStyle ?: 0,
                 avatarBase64 = currentProfileData?.avatarBase64,
                 frostController = frostController,
-                holidayAnimationsEnabled = holidayAnimationsEnabled && selectedItem == null && !anySheetOpen && !isSelecting && !showStyleSurvey,
+                holidayAnimationsEnabled = holidayAnimationsEnabled && selectedItem == null && !anySheetOpen && !isSelecting && !showStyleSurvey && activeProfileDetectionMode == null,
                 onSelectTab = { tab ->
                     navBarVisible = true
                     // QA-39: switching tabs closes an open item page instead of leaving it on top.
@@ -1375,7 +1555,10 @@ private fun ClosetAppShell(
             onOpenBlankForm = vm::openBlankCardForm,
             onCloseBlankForm = vm::closeBlankCardForm,
             onSaveManualItem = { n, c, col, tags ->
-                vm.saveManualItem(n, c, col, tags) { showAddSheet = false }
+                vm.saveManualItem(n, c, col, tags) {
+                    haptics?.confirm()
+                    showAddSheet = false
+                }
             },
             onSelectPerson = vm::selectPersonForActivePhoto,
             onUpdateReviewCard = vm::updateReviewCardFields,
@@ -1384,7 +1567,10 @@ private fun ClosetAppShell(
             onRetryCutout = vm::retryCutoutForReviewCard,
             onRetryActivePhoto = vm::retryActivePhoto,
             onSaveActiveReview = {
-                vm.saveActivePhotoReview { showAddSheet = false }
+                vm.saveActivePhotoReview {
+                    haptics?.confirm()
+                    showAddSheet = false
+                }
             },
             onSkipActivePhoto = {
                 vm.skipActivePhoto { showAddSheet = false }
@@ -1716,10 +1902,12 @@ private fun ClosetAppShell(
             saving = savingStyleSurvey,
             onSave = { updated ->
                 savingStyleSurvey = true
+                styleSurveyCompletedLocal = true
                 uiPrefs.edit { putBoolean(styleSurveyPrefKey, true) }
                 vm.saveStyleProfile(updated) { ok ->
                     savingStyleSurvey = false
                     if (ok) {
+                        haptics?.confirm()
                         showStyleSurvey = false
                         vm.showToast("Style profile saved!", ToastType.SUCCESS)
                     }
@@ -1727,6 +1915,7 @@ private fun ClosetAppShell(
             },
             onSkipAll = { skippedDraft ->
                 savingStyleSurvey = true
+                styleSurveyCompletedLocal = true
                 uiPrefs.edit { putBoolean(styleSurveyPrefKey, true) }
                 vm.saveStyleProfile(skippedDraft) {
                     savingStyleSurvey = false
@@ -1734,7 +1923,46 @@ private fun ClosetAppShell(
                 }
             },
             onClose = {
+                styleSurveyCompletedLocal = true
+                uiPrefs.edit { putBoolean(styleSurveyPrefKey, true) }
                 showStyleSurvey = false
+            },
+        )
+    }
+
+    activeProfileDetectionMode?.let { mode ->
+        val currentStyle = (styleProfileState as? UiState.Success)?.data ?: StyleProfile(userId = uid)
+        ShapeDetectionSheet(
+            mode = mode,
+            gender = currentStyle.gender,
+            currentValue = if (mode == DetectionMode.BODY_TYPE) currentStyle.bodyType else currentStyle.faceShape,
+            onConfirm = { shape, source ->
+                val updated = if (mode == DetectionMode.BODY_TYPE) {
+                    currentStyle.copy(userId = uid, bodyType = shape, bodyTypeSource = source)
+                } else {
+                    currentStyle.copy(userId = uid, faceShape = shape, faceShapeSource = source)
+                }
+                activeProfileDetectionMode = null
+                vm.saveStyleProfile(updated) { ok ->
+                    if (ok) {
+                        val label = if (mode == DetectionMode.BODY_TYPE) "Body type" else "Face shape"
+                        vm.showToast("$label saved!", ToastType.SUCCESS)
+                    }
+                }
+            },
+            onDismiss = {
+                activeProfileDetectionMode = null
+            },
+        )
+    }
+
+    if (showWhatsNewSheet) {
+        WhatsNewSheet(
+            titleVersionName = whatsNewTitleVersion,
+            entries = whatsNewEntriesToShow,
+            onDismiss = {
+                showWhatsNewSheet = false
+                scope.launch { changelogStore.saveLastSeenVersionCode(BuildConfig.VERSION_CODE) }
             },
         )
     }

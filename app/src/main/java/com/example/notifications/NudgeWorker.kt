@@ -282,8 +282,10 @@ class NudgeWorker(
     }
 
     private suspend fun buildWeatherSignal(idx: Int, settings: NotificationSettings): ChosenSignal? {
-        if (settings.weatherCity.isBlank()) return null
-        val snapshot = WeatherClient.fetchTodayWeather(settingsStore, settings) ?: return null
+        val weatherState = runCatching {
+            com.example.weather.WeatherPreferencesStore(applicationContext).read()
+        }.getOrNull()
+        val snapshot = resolveWeatherSnapshot(weatherState) ?: return null
         val city = snapshot.city.take(20)
         return ChosenSignal(
             signalIndex = idx,
@@ -296,6 +298,43 @@ class NudgeWorker(
             aiSummary = "Signal: Today's weather in $city is max ${snapshot.tempMaxC}°C with ${snapshot.rainChancePct}% rain chance.",
             targetType = NotificationChannels.TARGET_TODAY,
             targetId = null,
+        )
+    }
+
+    private suspend fun resolveWeatherSnapshot(
+        stored: com.example.weather.StoredWeatherState?,
+    ): WeatherSnapshot? {
+        if (stored == null) return null
+        val selection = stored.selection
+        val coords = when {
+            selection.mode == com.example.weather.WeatherMode.CUSTOM_CITY &&
+                !selection.latitude.isNaN() && !selection.longitude.isNaN() -> {
+                Triple(selection.cityName, selection.latitude, selection.longitude)
+            }
+            stored.deviceLocation.hasCoordinates -> {
+                val city = stored.cachedForecast?.cityName?.ifBlank { "your area" } ?: "your area"
+                Triple(city, stored.deviceLocation.latitude, stored.deviceLocation.longitude)
+            }
+            stored.cachedForecast != null &&
+                !stored.cachedForecast.latitude.isNaN() && !stored.cachedForecast.longitude.isNaN() -> {
+                Triple(
+                    stored.cachedForecast.cityName,
+                    stored.cachedForecast.latitude,
+                    stored.cachedForecast.longitude,
+                )
+            }
+            else -> null
+        } ?: return null
+
+        val live = WeatherClient.fetchTodayWeatherForLocation(coords.first, coords.second, coords.third)
+        if (live != null) return live
+
+        // Fallback to cached Today forecast if offline
+        val cachedToday = stored.cachedForecast?.daily?.firstOrNull() ?: return null
+        return WeatherSnapshot(
+            city = stored.cachedForecast.cityName.ifBlank { coords.first.ifBlank { "your area" } },
+            tempMaxC = kotlin.math.round(cachedToday.tempMaxC).toInt(),
+            rainChancePct = cachedToday.precipitationProbabilityMaxPct,
         )
     }
 

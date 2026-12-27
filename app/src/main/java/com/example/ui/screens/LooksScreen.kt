@@ -26,8 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.LocalHapticsManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +55,7 @@ fun LooksScreen(
     onLookLongPress: (SavedLook) -> Unit,
 ) {
     val colors = ClosetTheme.colors
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalHapticsManager.current
     val itemMap = remember(items) { items.associateBy { it.id } }
     val count = (looksState as? UiState.Success)?.data?.size ?: 0
     val eyebrow = if (looksState is UiState.Success && count > 0) "$count saved" else null
@@ -199,7 +198,7 @@ fun LooksScreen(
                                             .combinedClickable(
                                                 onClick = { onLookClick(look) },
                                                 onLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    haptics?.contextClick()
                                                     onLookLongPress(look)
                                                 },
                                             ),
