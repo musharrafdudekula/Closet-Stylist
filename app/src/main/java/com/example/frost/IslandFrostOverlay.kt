@@ -41,7 +41,8 @@ import kotlinx.coroutines.delay
 import kotlin.math.hypot
 import kotlin.math.min
 
-private const val TAG = "FrostDirector"
+private const val TAG = "SeasonalScenes"
+private const val STATIC_PREVIEW_HOLD_MS = 4_000L
 
 enum class FrostPhase { IDLE, FREEZING, PLAYING, THAWING }
 
@@ -53,8 +54,9 @@ fun isBatterySaverOn(context: Context): Boolean = try {
 }
 
 /**
- * Controller passed into [IslandFrostOverlay] so tapping a nav tab can trigger an early thaw
- * (~400 ms) and long-pressing the floating island can trigger a random scene immediately.
+ * Controller passed into [IslandFrostOverlay] so tapping a nav tab triggers an early thaw,
+ * long-pressing the floating island or tapping "Preview" plays the active seasonal scene once,
+ * and idle inactivity (3 min) launches the repeating screensaver.
  */
 class IslandFrostController(
     private val director: FrostDirector = FrostDirector(),
@@ -62,6 +64,9 @@ class IslandFrostController(
 ) {
     internal var phase by mutableStateOf(FrostPhase.IDLE)
     internal var activePlan by mutableStateOf<ScenePlan?>(null)
+    internal var activeTheme by mutableStateOf(SeasonalSceneTheme.WINTER)
+    internal var activePlanTheme by mutableStateOf(SeasonalSceneTheme.WINTER)
+    internal var isStaticFrame by mutableStateOf(false)
     internal var earlyThawRequested by mutableStateOf(false)
     internal var sessionPlayCount by mutableIntStateOf(0)
     internal var manualTriggerTick by mutableIntStateOf(0)
@@ -72,11 +77,19 @@ class IslandFrostController(
     internal var activePlanIsManual: Boolean = false
         private set
 
+    fun updateActiveTheme(theme: SeasonalSceneTheme) {
+        activeTheme = theme
+    }
+
     fun recordUserInteraction() {
         lastInteractionMs = clockMs()
         lastInteractionTick++
-        if (!activePlanIsManual && (phase == FrostPhase.FREEZING || phase == FrostPhase.PLAYING)) {
-            earlyThawRequested = true
+        if (!activePlanIsManual && phase != FrostPhase.IDLE) {
+            if (isStaticFrame) {
+                reset()
+            } else if (phase == FrostPhase.FREEZING || phase == FrostPhase.PLAYING) {
+                earlyThawRequested = true
+            }
         }
     }
 
@@ -85,7 +98,9 @@ class IslandFrostController(
     fun elapsedSinceLastInteractionMs(): Long = (clockMs() - lastInteractionMs).coerceAtLeast(0L)
 
     fun triggerEarlyThaw() {
-        if (phase == FrostPhase.FREEZING || phase == FrostPhase.PLAYING) {
+        if (isStaticFrame) {
+            reset()
+        } else if (phase == FrostPhase.FREEZING || phase == FrostPhase.PLAYING) {
             earlyThawRequested = true
         }
     }
@@ -94,17 +109,24 @@ class IslandFrostController(
         manualTriggerTick++
     }
 
-    internal fun startNewPlan(isManual: Boolean): ScenePlan {
+    /** Alias used by the Profile "Preview" button to play the active seasonal scene once. */
+    fun triggerPreview() {
+        manualTriggerTick++
+    }
+
+    internal fun startNewPlan(isManual: Boolean, staticMode: Boolean = false): ScenePlan {
         val plan = director.nextPlan()
         activePlan = plan
+        activePlanTheme = activeTheme
         activePlanIsManual = isManual
+        isStaticFrame = staticMode
         earlyThawRequested = false
-        phase = FrostPhase.FREEZING
+        phase = if (staticMode) FrostPhase.PLAYING else FrostPhase.FREEZING
         if (!isManual) {
             sessionPlayCount++
         }
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, FrostDirector.describePlan(plan))
+            Log.d(TAG, "theme=${activeTheme.key} static=$staticMode ${FrostDirector.describePlan(plan)}")
         }
         return plan
     }
@@ -113,6 +135,7 @@ class IslandFrostController(
         phase = FrostPhase.IDLE
         activePlan = null
         activePlanIsManual = false
+        isStaticFrame = false
         earlyThawRequested = false
     }
 
@@ -120,11 +143,12 @@ class IslandFrostController(
 }
 
 /**
- * Single-Canvas seasonal holiday frost overlay drawn directly over the floating island bar.
+ * Single-Canvas seasonal & festival overlay drawn directly over the floating island bar.
  * - Zero click handling (all taps pass straight through to nav buttons).
- * - Driven by `withFrameNanos` only while a scene is active; completely idle otherwise.
+ * - Driven by `withFrameNanos` only while animating; shows a still frame if "Remove animations"
+ *   or Battery Saver is enabled.
  * - Pauses and resets when the app enters the background.
- * - Extends vertically above the island pill so kites & music notes can soar cleanly above it.
+ * - Extends vertically above the island pill so kites can soar cleanly above it.
  */
 @Composable
 fun IslandFrostOverlay(
@@ -147,14 +171,16 @@ fun IslandFrostOverlay(
     var thawDurationSec by remember { mutableFloatStateOf(1.0f) }
     var isForeground by remember { mutableStateOf(true) }
 
-    // Pre-allocated Path reused across every frame (zero allocations inside Canvas draw)
     val pillClipPath = remember { Path() }
     val props = remember { PixelSpriteCache.getProps() }
-    val activeSprites = remember(controller.activePlan) {
-        controller.activePlan?.characters?.map { PixelSpriteCache.getCharacter(it) }.orEmpty()
+    val activeSprites = remember(controller.activePlan, controller.activePlanTheme) {
+        if (controller.activePlanTheme == SeasonalSceneTheme.WINTER) {
+            controller.activePlan?.characters?.map { PixelSpriteCache.getCharacter(it) }.orEmpty()
+        } else {
+            emptyList()
+        }
     }
 
-    // Pause & reset immediately on background; reset inactivity timer on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -173,20 +199,19 @@ fun IslandFrostOverlay(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Automatic seasonal screensaver (Dec 15 – Jan 6): starts after 3 min of inactivity and runs until the next touch
+    // Automatic seasonal screensaver: starts after 3 min idle and runs until next touch
     LaunchedEffect(holidayAnimationsEnabled, isForeground) {
         if (!holidayAnimationsEnabled || !isForeground) {
-            controller.reset()
+            if (!controller.activePlanIsManual) {
+                controller.reset()
+            }
             return@LaunchedEffect
         }
-        if (!SeasonalFrostConfig.isCurrentlyInSeason()) return@LaunchedEffect
-        if (isReducedMotionEnabled(context) || isBatterySaverOn(context)) return@LaunchedEffect
 
         var lastHandledInteractionTick = controller.lastInteractionTick
         var waitReferenceMs = controller.lastInteractionMs
         var nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
 
-        // Screensaver: once idle, scenes keep playing back to back until the user touches the screen
         while (true) {
             if (controller.lastInteractionTick != lastHandledInteractionTick) {
                 lastHandledInteractionTick = controller.lastInteractionTick
@@ -201,35 +226,58 @@ fun IslandFrostOverlay(
                 continue
             }
             if (!isForeground || !holidayAnimationsEnabled) break
-            if (isReducedMotionEnabled(context) || isBatterySaverOn(context)) break
             if (controller.lastInteractionTick != lastHandledInteractionTick) continue
 
+            val staticMode = isReducedMotionEnabled(context) || isBatterySaverOn(context)
             if (controller.phase == FrostPhase.IDLE) {
-                controller.startNewPlan(isManual = false)
-                while (controller.phase != FrostPhase.IDLE) {
-                    delay(250L)
+                controller.startNewPlan(isManual = false, staticMode = staticMode)
+                if (staticMode) {
+                    // Hold still frame until user interacts
+                    while (controller.phase != FrostPhase.IDLE &&
+                        controller.lastInteractionTick == lastHandledInteractionTick
+                    ) {
+                        delay(400L)
+                    }
+                    waitReferenceMs = controller.currentTimeMs()
+                    nextWaitMs = SeasonalFrostConfig.INACTIVITY_TIMEOUT_MS
+                } else {
+                    while (controller.phase != FrostPhase.IDLE) {
+                        delay(250L)
+                    }
+                    waitReferenceMs = controller.currentTimeMs()
+                    nextWaitMs = SeasonalFrostConfig.SCREENSAVER_GAP_MS
                 }
-                // Still idle: start the next scene after a short pause. Any touch resets the wait to 3 min
-                waitReferenceMs = controller.currentTimeMs()
-                nextWaitMs = SeasonalFrostConfig.SCREENSAVER_GAP_MS
             } else {
                 delay(500L)
             }
         }
     }
 
-    // Long-press immediate trigger (for testing & fun; still respects reduced motion / battery saver)
+    // Preview / long-press immediate trigger (shows a still frame if reduced motion or battery saver is ON)
     LaunchedEffect(controller.manualTriggerTick) {
         if (controller.manualTriggerTick == 0) return@LaunchedEffect
         if (!isForeground) return@LaunchedEffect
-        if (isReducedMotionEnabled(context) || isBatterySaverOn(context)) return@LaunchedEffect
-        controller.startNewPlan(isManual = true)
+        val staticMode = isReducedMotionEnabled(context) || isBatterySaverOn(context)
+        val plan = controller.startNewPlan(isManual = true, staticMode = staticMode)
+        if (staticMode) {
+            phaseElapsedSec.floatValue = plan.sceneDurationSec * 0.45f
+            frameTimeSec.floatValue = plan.freezeDurationSec + phaseElapsedSec.floatValue
+            delay(STATIC_PREVIEW_HOLD_MS)
+            if (controller.activePlan === plan && controller.isStaticFrame) {
+                controller.reset()
+            }
+        }
     }
 
-    // Frame-accurate loop driven strictly by withFrameNanos ONLY while active
-    LaunchedEffect(controller.activePlan) {
+    // Frame-accurate animation loop (skipped completely in static mode)
+    LaunchedEffect(controller.activePlan, controller.isStaticFrame) {
         val plan = controller.activePlan ?: return@LaunchedEffect
         if (controller.phase == FrostPhase.IDLE) return@LaunchedEffect
+        if (controller.isStaticFrame) {
+            phaseElapsedSec.floatValue = plan.sceneDurationSec * 0.45f
+            frameTimeSec.floatValue = plan.freezeDurationSec + phaseElapsedSec.floatValue
+            return@LaunchedEffect
+        }
 
         var startNanos = 0L
         var phaseStartSec = 0f
@@ -279,11 +327,12 @@ fun IslandFrostOverlay(
     val plan = controller.activePlan
     if (plan == null || controller.phase == FrostPhase.IDLE) return
 
-    val iceColor = Color(
-        if (isDark) SeasonalFrostConfig.WINTER_HOLIDAY.iceTintDarkArgb
-        else SeasonalFrostConfig.WINTER_HOLIDAY.iceTintLightArgb,
-    )
-    val rimColor = Color(SeasonalFrostConfig.WINTER_HOLIDAY.frostRimArgb)
+    val theme = controller.activePlanTheme
+    val tintColor = Color(if (isDark) theme.darkTintArgb else theme.lightTintArgb)
+    val rimColor = Color(theme.rimArgb)
+    val isWinter = theme == SeasonalSceneTheme.WINTER
+    val drawAboveClip =
+        (isWinter && plan.sceneType == HolidaySceneType.KITE_DAY) || theme.usesElevatedLayer
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val totalH = size.height
@@ -291,7 +340,6 @@ fun IslandFrostOverlay(
         val islandTop = (totalH - islandHeightPx).coerceAtLeast(0f)
         val islandH = min(islandHeightPx, totalH)
 
-        // Read state floats inside DrawScope so only draw invalidates (zero recomposition!)
         val pElapsed = phaseElapsedSec.floatValue
         val totalElapsed = frameTimeSec.floatValue
         val currentPhase = controller.phase
@@ -308,7 +356,6 @@ fun IslandFrostOverlay(
             0f
         }
 
-        // Reuse pre-allocated rounded pill path
         pillClipPath.reset()
         pillClipPath.addRoundRect(
             RoundRect(
@@ -326,17 +373,16 @@ fun IslandFrostOverlay(
         val maxDiag = hypot(islandW.toDouble(), islandH.toDouble()).toFloat() * 1.12f
 
         clipPath(pillClipPath) {
-            // Subtle ice layer spreading from random corner or shrinking toward thaw edge
-            val iceAlpha = if (currentPhase == FrostPhase.THAWING) freezeProgress * 0.92f else 0.92f
-            val frostRectTop = if (plan.thawEdge == FrostExit.BOTTOM) islandTop + thawShift * islandH * 0.4f else islandTop
-            val frostRectLeft = if (plan.thawEdge == FrostExit.RIGHT) thawShift * islandW * 0.25f else 0f
+            val veilAlpha = if (currentPhase == FrostPhase.THAWING) freezeProgress * 0.92f else 0.92f
+            val rectTop = if (plan.thawEdge == FrostExit.BOTTOM) islandTop + thawShift * islandH * 0.4f else islandTop
+            val rectLeft = if (plan.thawEdge == FrostExit.RIGHT) thawShift * islandW * 0.25f else 0f
 
             if (currentPhase == FrostPhase.FREEZING) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            iceColor.copy(alpha = 0.80f),
-                            iceColor.copy(alpha = 0.52f),
+                            tintColor.copy(alpha = 0.80f),
+                            tintColor.copy(alpha = 0.52f),
                             rimColor.copy(alpha = 0.36f),
                         ),
                         center = originCorner,
@@ -347,14 +393,14 @@ fun IslandFrostOverlay(
                 )
             } else {
                 drawRoundRect(
-                    color = iceColor.copy(alpha = iceAlpha * 0.68f),
-                    topLeft = Offset(frostRectLeft, frostRectTop),
+                    color = tintColor.copy(alpha = veilAlpha * 0.72f),
+                    topLeft = Offset(rectLeft, rectTop),
                     size = Size(islandW * (1f - thawShift * 0.25f), islandH * (1f - thawShift * 0.25f)),
                     cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                 )
             }
 
-            // Soft inner frosty rim glow on the border
+            // Soft inner border glow matching the existing frost pill feel
             drawRoundRect(
                 color = rimColor.copy(alpha = (if (isDark) 0.55f else 0.78f) * freezeProgress),
                 topLeft = Offset(1.5f, islandTop + 1.5f),
@@ -363,20 +409,53 @@ fun IslandFrostOverlay(
                 style = Stroke(width = 3f),
             )
 
-            // Randomized hairline cracks from seed
-            val crackColor = (if (isDark) Color(0xFFE3F5FF) else Color.White).copy(alpha = 0.38f * freezeProgress)
-            for (seg in plan.cracks) {
-                drawLine(
-                    color = crackColor,
-                    start = Offset(seg.x1 * islandW, islandTop + seg.y1 * islandH),
-                    end = Offset(seg.x2 * islandW, islandTop + seg.y2 * islandH),
-                    strokeWidth = 1.1f,
-                    cap = StrokeCap.Round,
-                )
+            // Hairline ice cracks are reserved for Winter / Christmas scenes
+            if (isWinter || theme == SeasonalSceneTheme.CHRISTMAS) {
+                val crackColor = (if (isDark) Color(0xFFE3F5FF) else Color.White).copy(alpha = 0.36f * freezeProgress)
+                for (seg in plan.cracks) {
+                    drawLine(
+                        color = crackColor,
+                        start = Offset(seg.x1 * islandW, islandTop + seg.y1 * islandH),
+                        end = Offset(seg.x2 * islandW, islandTop + seg.y2 * islandH),
+                        strokeWidth = 1.1f,
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
 
-            // Non-kite scenes draw inside the rounded pill clip
-            if (currentPhase == FrostPhase.PLAYING && plan.sceneType != HolidaySceneType.KITE_DAY) {
+            if (currentPhase == FrostPhase.PLAYING && !drawAboveClip) {
+                if (isWinter) {
+                    FrostSceneDrawers.drawScene(
+                        scope = this,
+                        plan = plan,
+                        sprites = activeSprites,
+                        props = props,
+                        islandLeft = 0f,
+                        islandTop = islandTop,
+                        islandW = islandW,
+                        islandH = islandH,
+                        sceneElapsed = pElapsed,
+                        isDark = isDark,
+                        spriteH = spriteHeightPx,
+                    )
+                } else {
+                    SeasonalSceneDrawers.drawScene(
+                        scope = this,
+                        theme = theme,
+                        seed = plan.seed,
+                        islandTop = islandTop,
+                        islandW = islandW,
+                        islandH = islandH,
+                        elapsed = pElapsed,
+                        duration = plan.sceneDurationSec,
+                        isDark = isDark,
+                    )
+                }
+            }
+        }
+
+        if (currentPhase == FrostPhase.PLAYING && drawAboveClip) {
+            if (isWinter) {
                 FrostSceneDrawers.drawScene(
                     scope = this,
                     plan = plan,
@@ -390,27 +469,21 @@ fun IslandFrostOverlay(
                     isDark = isDark,
                     spriteH = spriteHeightPx,
                 )
+            } else {
+                SeasonalSceneDrawers.drawScene(
+                    scope = this,
+                    theme = theme,
+                    seed = plan.seed,
+                    islandTop = islandTop,
+                    islandW = islandW,
+                    islandH = islandH,
+                    elapsed = pElapsed,
+                    duration = plan.sceneDurationSec,
+                    isDark = isDark,
+                )
             }
         }
 
-        // Kite scene draws above the pill clip so kite strings & kites visibly soar above the island
-        if (currentPhase == FrostPhase.PLAYING && plan.sceneType == HolidaySceneType.KITE_DAY) {
-            FrostSceneDrawers.drawScene(
-                scope = this,
-                plan = plan,
-                sprites = activeSprites,
-                props = props,
-                islandLeft = 0f,
-                islandTop = islandTop,
-                islandW = islandW,
-                islandH = islandH,
-                sceneElapsed = pElapsed,
-                isDark = isDark,
-                spriteH = spriteHeightPx,
-            )
-        }
-
-        // Tiny subtle frost sparkle while freezing/thawing
         if (currentPhase == FrostPhase.FREEZING && freezeProgress > 0.25f) {
             val sx = islandW * (0.25f + 0.5f * ((plan.seed and 0xFFL) / 255f))
             val sy = islandTop + islandH * 0.35f

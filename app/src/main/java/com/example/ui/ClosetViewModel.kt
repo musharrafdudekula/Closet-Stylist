@@ -37,6 +37,7 @@ import com.example.data.RenderClient
 import com.example.data.ReviewPieceCard
 import com.example.data.SavedLook
 import com.example.data.SharedDailyLimitException
+import com.example.data.StyleProfile
 import com.example.data.StylistMeta
 import com.example.data.ToastMessage
 import com.example.data.ToastType
@@ -174,6 +175,7 @@ class ClosetViewModel(
 
     private val _weather = MutableStateFlow<String?>(null)
     val weather: StateFlow<String?> = _weather.asStateFlow()
+    private var weatherPromptText: String? = null
 
     private val _notes = MutableStateFlow("")
     val notes: StateFlow<String> = _notes.asStateFlow()
@@ -242,6 +244,11 @@ class ClosetViewModel(
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile()
         .map<UserProfile?, UiState<UserProfile?>> { prof -> UiState.Success(prof) }
         .catch { error -> unwrapUiStateError(error, "Couldn't load profile.") }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val styleProfileState: StateFlow<UiState<StyleProfile?>> = repository.observeStyleProfile()
+        .map<StyleProfile?, UiState<StyleProfile?>> { prof -> UiState.Success(prof) }
+        .catch { error -> unwrapUiStateError(error, "Couldn't load style profile.") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val itemsState: StateFlow<UiState<List<ClothingItem>>> = repository.observeItems()
@@ -638,7 +645,13 @@ class ClosetViewModel(
 
     fun toggleWeather(value: String) {
         _weather.value = if (_weather.value == value) null else value
+        weatherPromptText = _weather.value
         _boopLine.value = null
+    }
+
+    fun setLiveWeather(displaySummary: String?, promptDetails: String?) {
+        _weather.value = displaySummary
+        weatherPromptText = promptDetails ?: displaySummary
     }
 
     fun setNotes(value: String) { _notes.value = value.take(300) }
@@ -654,6 +667,7 @@ class ClosetViewModel(
         _requiredPieceId.value = firstId
         _occasion.value = look.occasion
         _weather.value = look.weather.ifBlank { null }
+        weatherPromptText = _weather.value
         _notes.value = "Remix this look: ${look.title}"
         _currentTab.value = AppTab.TODAY
         _boopLine.value = "Let's remix ${look.title}!"
@@ -673,6 +687,22 @@ class ClosetViewModel(
     fun currentLooksList(): List<SavedLook> = (looksState.value as? UiState.Success)?.data.orEmpty()
     fun currentPhotosList(): List<WardrobePhoto> = (photosState.value as? UiState.Success)?.data.orEmpty()
     fun currentProfile(): UserProfile? = (profileState.value as? UiState.Success)?.data
+    fun currentStyleProfile(): StyleProfile? = (styleProfileState.value as? UiState.Success)?.data
+
+    fun saveStyleProfile(
+        profile: StyleProfile,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveStyleProfile(profile.copy(surveyCompleted = true))
+            if (res.isSuccess) {
+                onComplete(true)
+            } else {
+                showToast("Couldn't save your style profile. Try again.", ToastType.ERROR)
+                onComplete(false)
+            }
+        }
+    }
 
     fun savedLookIdForOutfit(outfit: GeneratedOutfit): String? {
         val targetKey = outfitKey(outfit.itemIds)
@@ -712,6 +742,7 @@ class ClosetViewModel(
         }
         val currentOccasion = _occasion.value
         val currentWeather = _weather.value
+        val currentWeatherForPrompt = weatherPromptText ?: currentWeather
         val currentNotes = _notes.value
         val reqId = _requiredPieceId.value
         val profile = currentProfile()
@@ -738,12 +769,13 @@ class ClosetViewModel(
                 items = items,
                 savedLooks = recentLooks,
                 occasion = currentOccasion,
-                weather = currentWeather,
+                weather = currentWeatherForPrompt,
                 notes = currentNotes,
                 nickname = profile?.nickname.orEmpty(),
                 styleNotes = profile?.styleNotes.orEmpty(),
                 count = 3,
                 requiredItemId = reqId,
+                styleProfilePrompt = currentStyleProfile()?.toStylistPromptBlock().orEmpty(),
             )
             _stylistLoading.value = false
             result.onSuccess { res ->
@@ -792,13 +824,14 @@ class ClosetViewModel(
                 items = items,
                 savedLooks = recentLooks,
                 occasion = activeMeta.occasion,
-                weather = activeMeta.weather,
+                weather = weatherPromptText ?: activeMeta.weather,
                 notes = _notes.value,
                 nickname = profile?.nickname.orEmpty(),
                 styleNotes = profile?.styleNotes.orEmpty(),
                 count = 1,
                 requiredItemId = _requiredPieceId.value,
                 avoidLists = avoid,
+                styleProfilePrompt = currentStyleProfile()?.toStylistPromptBlock().orEmpty(),
             )
             _regeneratingIndex.value = null
             result.onSuccess { res ->

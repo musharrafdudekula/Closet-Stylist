@@ -169,18 +169,17 @@ object NudgePhraseBank {
         return NudgeCopy(templateId = template.id, title = title, body = body)
     }
 
-    fun isQuietHours(hourOfDay: Int): Boolean {
-        val h = hourOfDay.coerceIn(0, 23)
-        return h >= 22 || h < 8
-    }
+    fun isQuietHours(hourOfDay: Int): Boolean =
+        SmartNudgePlanner.isQuietHours(hourOfDay)
 
-    fun shouldRunOnDay(frequency: NudgeFrequency, calendarDayOfWeek: Int): Boolean {
+    fun shouldRunOnDay(
+        frequency: NudgeFrequency,
+        calendarDayOfWeek: Int,
+        activeWeekdays: Set<Int> = SmartNudgePlanner.DEFAULT_ACTIVE_WEEKDAYS,
+    ): Boolean {
         return when (frequency) {
             NudgeFrequency.DAILY -> true
-            NudgeFrequency.THREE_PER_WEEK ->
-                calendarDayOfWeek == Calendar.MONDAY ||
-                    calendarDayOfWeek == Calendar.WEDNESDAY ||
-                    calendarDayOfWeek == Calendar.FRIDAY
+            NudgeFrequency.THREE_PER_WEEK -> calendarDayOfWeek in activeWeekdays
         }
     }
 

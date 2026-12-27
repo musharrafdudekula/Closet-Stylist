@@ -3,7 +3,10 @@ package com.example.notifications
 import android.content.Context
 import android.util.Log
 import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.google.firebase.Firebase
 import com.google.firebase.messaging.messaging
@@ -12,6 +15,7 @@ import java.util.concurrent.TimeUnit
 object NudgeScheduler {
     private const val TAG = "NudgeScheduler"
     const val UNIQUE_WORK_NAME = "closet_style_nudges"
+    const val UNIQUE_RECALC_WORK_NAME = "closet_smart_nudge_recalc"
     const val KEY_IS_TEST = "is_test_nudge"
 
     fun schedulePeriodic(context: Context, settings: NotificationSettings) {
@@ -21,31 +25,50 @@ object NudgeScheduler {
             return
         }
 
-        enqueueNext(context, settings, androidx.work.ExistingWorkPolicy.REPLACE)
+        ensureDailyRecalculation(context)
+        enqueueNext(context, settings, ExistingWorkPolicy.REPLACE)
     }
 
     /**
-     * QA-18: called by [NudgeWorker] at the start of each scheduled run. A 24-hour periodic job
-     * drifts later every day under Doze, so each run books the next one for the chosen clock time.
+     * Runs once a day via WorkManager to prune >30 day local activity logs,
+     * recalculate smart timing, and reschedule the next nudge.
+     */
+    fun ensureDailyRecalculation(context: Context) {
+        val recalcRequest = PeriodicWorkRequestBuilder<SmartNudgeRecalcWorker>(
+            1,
+            TimeUnit.DAYS,
+        ).build()
+
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            UNIQUE_RECALC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            recalcRequest,
+        )
+    }
+
+    /**
+     * Called by [NudgeWorker] at the start of each scheduled run so the next nudge
+     * uses the freshly recalculated smart time and ±10 minute variation without drift.
      * APPEND_OR_REPLACE waits for the running job instead of cancelling it.
      */
     fun scheduleNextFromWorker(context: Context, settings: NotificationSettings) {
         if (!settings.nudgesEnabled) return
-        enqueueNext(context, settings, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE)
+        enqueueNext(context, settings, ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
     private fun enqueueNext(
         context: Context,
         settings: NotificationSettings,
-        policy: androidx.work.ExistingWorkPolicy,
+        policy: ExistingWorkPolicy,
     ) {
-        var delayMs = NudgePhraseBank.computeInitialDelayMillis(
-            nowMillis = System.currentTimeMillis(),
-            targetHour = settings.hour,
-            targetMinute = settings.minute,
+        val nowMs = System.currentTimeMillis()
+        val targetMs = SmartNudgePlanner.computeNextScheduledMillis(
+            buckets = settings.activityBuckets,
+            frequency = settings.frequency,
+            nowMillis = nowMs,
+            activeWeekdaysOverride = settings.smartActiveWeekdays,
         )
-        // Never book a run for "right now" again from inside the run itself.
-        if (delayMs < 60_000L) delayMs += TimeUnit.DAYS.toMillis(1)
+        val delayMs = (targetMs - nowMs).coerceAtLeast(60_000L)
 
         val request = OneTimeWorkRequestBuilder<NudgeWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)

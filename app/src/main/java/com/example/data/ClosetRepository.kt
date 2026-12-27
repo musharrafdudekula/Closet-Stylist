@@ -40,6 +40,7 @@ class ClosetRepository(private val db: FirebaseFirestore) {
             ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
 
     private fun profileDoc(uid: String) = db.collection("users").document(uid)
+    private fun styleProfileDoc(uid: String) = db.collection("users").document(uid).collection("profile").document("style")
     private fun itemsCollection(uid: String) = db.collection("users").document(uid).collection("items")
     private fun itemImagesCollection(uid: String) = db.collection("users").document(uid).collection("itemImages")
     private fun photosCollection(uid: String) = db.collection("users").document(uid).collection("photos")
@@ -67,6 +68,23 @@ class ClosetRepository(private val db: FirebaseFirestore) {
                     } else {
                         snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                             ?: UserProfile(userId = uid, avatarStyle = defaultAvatarStyle(uid))
+                    }
+                }
+                .catch { error -> unwrapFlowError(error, uid, OperationType.GET, path) },
+        )
+    }
+
+    fun observeStyleProfile(): Flow<StyleProfile?> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/profile/style"
+        emitAll(
+            styleProfileDoc(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        snapshot.toObject(StyleProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }
                 }
                 .catch { error -> unwrapFlowError(error, uid, OperationType.GET, path) },
@@ -438,6 +456,24 @@ class ClosetRepository(private val db: FirebaseFirestore) {
                 if (safeAvatar != null) payload["avatarBase64"] = safeAvatar
                 ref.set(payload).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveStyleProfile(profile: StyleProfile): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = styleProfileDoc(uid)
+            path = ref.path
+            val payload = profile.toFirestoreMap(uid).toMutableMap()
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1079,6 +1115,7 @@ class ClosetRepository(private val db: FirebaseFirestore) {
                 chunk.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
+            runCatching { styleProfileDoc(uid).delete().await() }
             profileDoc(uid).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {

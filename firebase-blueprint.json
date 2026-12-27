@@ -110,11 +110,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["style", "tag", "updatedAt"]
+    },
+    "StyleProfile": {
+      "title": "StyleProfile",
+      "description": "Optional style survey answers used to personalize outfit suggestions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "gender": { "type": "string", "enum": ["", "Male", "Female", "Prefer not to say"] },
+        "ageRange": { "type": "string" },
+        "heightCm": { "type": "integer" },
+        "heightUnit": { "type": "string", "enum": ["cm", "ft"] },
+        "bodyType": { "type": "string" },
+        "preferredFit": { "type": "string", "enum": ["", "Slim", "Regular", "Relaxed/oversized"] },
+        "styles": { "type": "array" },
+        "lovedColours": { "type": "array" },
+        "avoidedColours": { "type": "array" },
+        "purposes": { "type": "array" },
+        "budget": { "type": "string" },
+        "hairLength": { "type": "string", "enum": ["", "Short", "Medium", "Long"] },
+        "wantHairstyleSuggestions": { "type": "boolean" },
+        "surveyCompleted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "gender", "ageRange", "heightUnit", "bodyType", "preferredFit",
+        "styles", "lovedColours", "avoidedColours", "purposes", "budget",
+        "hairLength", "surveyCompleted", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/config/limits": { "schema": { "$ref": "#/entities/UsageLimits" } },
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/users/{userId}/profile/style": { "schema": { "$ref": "#/entities/StyleProfile" } },
     "/users/{userId}/items/{itemId}": { "schema": { "$ref": "#/entities/ClothingItem" } },
     "/users/{userId}/itemImages/{itemId}": { "schema": { "$ref": "#/entities/ItemImage" } },
     "/users/{userId}/photos/{photoId}": { "schema": { "$ref": "#/entities/WardrobePhoto" } },

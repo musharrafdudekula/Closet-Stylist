@@ -282,3 +282,55 @@ test("Per-user daily usage counters enforce monotonic +1 increments, caps, and e
   // QA-05: today's usage doc (written just now) can't be deleted to reset the counter
   await assertFails(aliceUsage.delete());
 });
+
+test("Owner can read/write users/{uid}/profile/style with field validation; others denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const aliceStyle = aliceDb.collection("users").doc(ALICE_UID).collection("profile").doc("style");
+  const validPayload = {
+    userId: ALICE_UID,
+    gender: "Female",
+    ageRange: "25–34",
+    heightCm: 165,
+    heightUnit: "cm",
+    bodyType: "Pear",
+    preferredFit: "Regular",
+    styles: ["Smart casual", "Minimal"],
+    lovedColours: ["Navy", "Beige"],
+    avoidedColours: ["Orange"],
+    purposes: ["Work/office", "Travel"],
+    budget: "₹1,000–3,000",
+    hairLength: "Medium",
+    wantHairstyleSuggestions: true,
+    surveyCompleted: true,
+    updatedAt: now,
+  };
+
+  // Unauthenticated and cross-user denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("profile").doc("style").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("profile").doc("style").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("profile").doc("style").set(validPayload));
+
+  // Wrong document id rejected
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("profile").doc("other").set(validPayload));
+  // List rejected
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("profile").get());
+  // Invalid gender rejected
+  await assertFails(aliceStyle.set({ ...validPayload, gender: "Alien" }));
+  // Invalid height rejected
+  await assertFails(aliceStyle.set({ ...validPayload, heightCm: 30 }));
+  // Invalid fit rejected
+  await assertFails(aliceStyle.set({ ...validPayload, preferredFit: "Ultra tight" }));
+
+  // Valid write, read, update (without optional fields), and delete succeed for owner
+  await assertSucceeds(aliceStyle.set(validPayload));
+  await assertSucceeds(aliceStyle.get());
+
+  const { heightCm, wantHairstyleSuggestions, ...withoutOptionals } = validPayload;
+  await assertSucceeds(aliceStyle.set({ ...withoutOptionals, updatedAt: new Date(Date.now() - 1000) }));
+  await assertSucceeds(aliceStyle.delete());
+});
+

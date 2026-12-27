@@ -62,6 +62,29 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidStyleProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.gender is string && data.gender in ['', 'Male', 'Female', 'Prefer not to say'] &&
+        data.ageRange is string && data.ageRange.size() <= 20 &&
+        (!('heightCm' in data) || (data.heightCm is int && data.heightCm >= 90 && data.heightCm <= 250)) &&
+        data.heightUnit is string && data.heightUnit in ['cm', 'ft'] &&
+        data.bodyType is string && data.bodyType.size() <= 32 &&
+        data.preferredFit is string && data.preferredFit in ['', 'Slim', 'Regular', 'Relaxed/oversized'] &&
+        isValidStringList(data.styles, 12) &&
+        isValidStringList(data.lovedColours, 20) &&
+        isValidStringList(data.avoidedColours, 20) &&
+        isValidStringList(data.purposes, 12) &&
+        data.budget is string && data.budget.size() <= 32 &&
+        data.hairLength is string && data.hairLength in ['', 'Short', 'Medium', 'Long'] &&
+        (!('wantHairstyleSuggestions' in data) || data.wantHairstyleSuggestions is bool) &&
+        data.surveyCompleted is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidItem(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
@@ -189,6 +212,28 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'styleNotes', 'avatarStyle', 'avatarBase64', 'studioRendersEnabled', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Style survey profile document (users/{userId}/profile/style)
+      match /profile/{docId} {
+        allow get: if isOwner(userId) && docId == 'style';
+        allow list: if false;
+
+        allow create, update: if isOwner(userId) &&
+          docId == 'style' &&
+          incoming().keys().hasAll([
+            'userId', 'gender', 'ageRange', 'heightUnit', 'bodyType', 'preferredFit',
+            'styles', 'lovedColours', 'avoidedColours', 'purposes', 'budget',
+            'hairLength', 'surveyCompleted', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'gender', 'ageRange', 'heightCm', 'heightUnit', 'bodyType', 'preferredFit',
+            'styles', 'lovedColours', 'avoidedColours', 'purposes', 'budget',
+            'hairLength', 'wantHairstyleSuggestions', 'surveyCompleted', 'updatedAt'
+          ]) &&
+          isValidStyleProfile(incoming(), userId);
+
+        allow delete: if isOwner(userId) && docId == 'style';
+      }
 
       // Wardrobe items subcollection (metadata only; images live in itemImages)
       match /items/{itemId} {

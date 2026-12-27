@@ -57,10 +57,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import android.text.format.DateFormat
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,7 +101,7 @@ import com.example.data.MascotMood
 import com.example.data.OCCASIONS
 import com.example.data.SavedLook
 import com.example.data.StylistMeta
-import com.example.data.WEATHERS
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.WorthAdding
 import com.example.data.greetingForNow
 import com.example.data.outfitKey
@@ -116,10 +120,13 @@ import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ShimmerBox
 import com.example.ui.components.TalkToMomoPill
 import com.example.ui.components.VoiceTranscribeIconButton
+import com.example.ui.components.weatherIconVector
 import com.example.ui.theme.ClosetTheme
+import com.example.weather.WeatherUiState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -151,7 +158,9 @@ fun TodayScreen(
     loadImageDoc: suspend (String) -> ItemImage?,
     onNavBarVisibilityChange: (Boolean) -> Unit = {},
     onSelectOccasion: (String) -> Unit,
-    onToggleWeather: (String) -> Unit,
+    weatherState: WeatherUiState = WeatherUiState(),
+    onOpenWeatherSheet: () -> Unit = {},
+    onRetryWeather: () -> Unit = {},
     onNotesChange: (String) -> Unit,
     onClearRequiredPiece: () -> Unit,
     onBoopMomo: () -> Unit,
@@ -220,7 +229,14 @@ fun TodayScreen(
         wardrobeEmpty -> "Your closet is empty, so I've nothing to style yet. Add a few pieces?"
         requiredItem != null -> "Building everything around your ${requiredItem.name.lowercase(Locale.US)}."
         else -> {
-            val wPart = if (!weather.isNullOrBlank()) ", and ${weather.lowercase(Locale.US)} out" else ""
+            val shortCond = weatherState.shortConditionLabel
+            val wPart = when {
+                !shortCond.isNullOrBlank() && weatherState.selection.mode != com.example.weather.WeatherMode.MANUAL ->
+                    ", looking ${shortCond.lowercase(Locale.US)} out"
+                !weather.isNullOrBlank() && weather.length <= 28 ->
+                    ", and ${weather.lowercase(Locale.US)} out"
+                else -> ""
+            }
             "$occasion it is$wPart. Tap Style me when you're ready."
         }
     }
@@ -408,61 +424,125 @@ fun TodayScreen(
                     }
                 }
 
-                // 4. Weather segmented picker (optional)
-                Column {
+                // 4. Live Weather card (optional, powered by Open-Meteo)
+                val weatherContext = LocalContext.current
+                val lastUpdatedLabel = remember(weatherState.forecast?.fetchedAtMs, weatherContext) {
+                    val ts = weatherState.forecast?.fetchedAtMs ?: 0L
+                    if (ts <= 0L) null else DateFormat.getTimeFormat(weatherContext).format(Date(ts))
+                }
+                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                     Text(
-                        text = "And the weather? (optional)",
+                        text = "Weather (optional)",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.mutedForeground,
-                        modifier = Modifier.padding(horizontal = 20.dp),
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp),
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(role = Role.Button, onClick = onOpenWeatherSheet)
+                            .testTag("today_weather_card"),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.muted)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            WEATHERS.forEach { w ->
-                                val selected = weather == w.label
-                                Box(
-                                    modifier = Modifier
-                                        .heightIn(min = 44.dp)
-                                        .then(
-                                            if (selected) {
-                                                Modifier.shadow(4.dp, CircleShape)
-                                            } else Modifier,
-                                        )
-                                        .clip(CircleShape)
-                                        .background(if (selected) colors.coral.copy(alpha = 0.22f) else Color.Transparent) // QA-36
-                                        .clickable(role = Role.Button, onClick = { onToggleWeather(w.label) })
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (weatherState.isLoading && weatherState.summaryText == null) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    val leadingIcon = if (
+                                        weatherState.summaryText == null &&
+                                        weatherState.selection.mode == com.example.weather.WeatherMode.AUTO
                                     ) {
-                                        Icon(
-                                            imageVector = w.icon,
-                                            contentDescription = null,
-                                            tint = if (selected) MaterialTheme.colorScheme.primary else colors.mutedForeground,
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                                        Icons.Rounded.LocationOn
+                                    } else {
+                                        weatherIconVector(weatherState.activeIcon)
+                                    }
+                                    Icon(
+                                        imageVector = leadingIcon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val summary = weatherState.summaryText
+                                    Text(
+                                        text = when {
+                                            summary != null -> summary
+                                            weatherState.isLoading -> "Checking live weather…"
+                                            !weatherState.errorMessage.isNullOrBlank() -> weatherState.errorMessage
+                                            else -> "Tap to add your city or weather"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = if (summary != null) MaterialTheme.colorScheme.onSurface else colors.mutedForeground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (lastUpdatedLabel != null &&
+                                        weatherState.selection.mode != com.example.weather.WeatherMode.MANUAL &&
+                                        (weatherState.isOffline || weatherState.isFromCache)
+                                    ) {
+                                        val prefix = if (weatherState.isOffline) "Offline · last updated" else "Last updated"
                                         Text(
-                                            text = w.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) MaterialTheme.colorScheme.onSurface else colors.mutedForeground,
-                                            maxLines = 1,
+                                            text = "$prefix $lastUpdatedLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.mutedForeground,
                                         )
                                     }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (weatherState.selection.isCustom) {
+                                        colors.accent
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    },
+                                ) {
+                                    Text(
+                                        text = weatherState.badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (weatherState.selection.isCustom) {
+                                            colors.accentForeground
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .testTag("today_weather_badge"),
+                                    )
+                                }
+                            }
+                            if (!weatherState.errorMessage.isNullOrBlank() && weatherState.summaryText == null) {
+                                TextButton(
+                                    onClick = onRetryWeather,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .align(Alignment.End)
+                                        .testTag("today_weather_retry_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Retry")
                                 }
                             }
                         }

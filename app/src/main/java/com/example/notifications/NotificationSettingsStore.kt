@@ -28,16 +28,22 @@ enum class NudgeFrequency(val key: String) {
 }
 
 data class NotificationSettings(
-    val nudgesEnabled: Boolean = false,
+    val nudgesEnabled: Boolean = true,
     val frequency: NudgeFrequency = NudgeFrequency.DAILY,
-    val hour: Int = 8,
-    val minute: Int = 30,
+    val smartHour: Int = SmartNudgePlanner.DEFAULT_HOUR,
+    val smartMinute: Int = SmartNudgePlanner.DEFAULT_MINUTE,
+    val smartActiveWeekdays: Set<Int> = SmartNudgePlanner.DEFAULT_ACTIVE_WEEKDAYS,
+    val smartPersonalized: Boolean = false,
+    val smartActiveDays: Int = 0,
+    val activityBuckets: List<ActivityBucket> = emptyList(),
     val weatherCity: String = "",
     val aiNudgesEnabled: Boolean = true,
     val trendsEnabled: Boolean = true,
     val recentTemplateIds: List<String> = emptyList(),
     val emptyWardrobeNudged: Boolean = false,
     val askedFirstItemPrompt: Boolean = false,
+    val askedPostSignUpPrompt: Boolean = false,
+    val permissionDenied: Boolean = false,
     val lastSignalIndex: Int = 0,
     val cachedCityKey: String = "",
     val cachedLat: Double = Double.NaN,
@@ -53,14 +59,23 @@ class NotificationSettingsStore(context: Context) {
     private object Keys {
         val NUDGES_ENABLED = booleanPreferencesKey("nudges_enabled")
         val FREQUENCY = stringPreferencesKey("frequency")
-        val HOUR = intPreferencesKey("hour")
-        val MINUTE = intPreferencesKey("minute")
+        // Legacy manual time keys — read nowhere, cleaned up on write so old manual times are ignored.
+        val LEGACY_HOUR = intPreferencesKey("hour")
+        val LEGACY_MINUTE = intPreferencesKey("minute")
+        val ACTIVITY_LOG = stringPreferencesKey("local_activity_log")
+        val SMART_HOUR = intPreferencesKey("smart_nudge_hour")
+        val SMART_MINUTE = intPreferencesKey("smart_nudge_minute")
+        val SMART_WEEKDAYS = stringPreferencesKey("smart_active_weekdays")
+        val SMART_PERSONALIZED = booleanPreferencesKey("smart_is_personalized")
+        val SMART_ACTIVE_DAYS = intPreferencesKey("smart_active_days")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
         val AI_NUDGES_ENABLED = booleanPreferencesKey("ai_nudges_enabled")
         val TRENDS_ENABLED = booleanPreferencesKey("trends_enabled")
         val RECENT_TEMPLATE_IDS = stringPreferencesKey("recent_template_ids")
         val EMPTY_WARDROBE_NUDGED = booleanPreferencesKey("empty_wardrobe_nudged")
         val ASKED_FIRST_ITEM_PROMPT = booleanPreferencesKey("asked_first_item_prompt")
+        val ASKED_POST_SIGN_UP_PROMPT = booleanPreferencesKey("asked_post_sign_up_prompt")
+        val PERMISSION_DENIED = booleanPreferencesKey("permission_denied")
         val LAST_SIGNAL_INDEX = intPreferencesKey("last_signal_index")
         val CACHED_CITY_KEY = stringPreferencesKey("cached_city_key")
         val CACHED_LAT = doublePreferencesKey("cached_lat")
@@ -74,17 +89,28 @@ class NotificationSettingsStore(context: Context) {
         } else {
             rawRecent.split(",").map { it.trim() }.filter { it.isNotEmpty() }.takeLast(MAX_RECENT_TEMPLATES)
         }
+        val buckets = SmartNudgePlanner.decodeBuckets(prefs[Keys.ACTIVITY_LOG].orEmpty())
+        val fallbackMinutes = SmartNudgePlanner.clampToAllowedMinutes(
+            (prefs[Keys.SMART_HOUR] ?: SmartNudgePlanner.DEFAULT_HOUR) * 60 +
+                (prefs[Keys.SMART_MINUTE] ?: SmartNudgePlanner.DEFAULT_MINUTE),
+        )
         NotificationSettings(
-            nudgesEnabled = prefs[Keys.NUDGES_ENABLED] ?: false,
+            nudgesEnabled = resolveNudgesEnabled(prefs[Keys.NUDGES_ENABLED]),
             frequency = NudgeFrequency.fromKey(prefs[Keys.FREQUENCY]),
-            hour = (prefs[Keys.HOUR] ?: 8).coerceIn(0, 23),
-            minute = (prefs[Keys.MINUTE] ?: 30).coerceIn(0, 59),
+            smartHour = fallbackMinutes / 60,
+            smartMinute = fallbackMinutes % 60,
+            smartActiveWeekdays = SmartNudgePlanner.decodeWeekdays(prefs[Keys.SMART_WEEKDAYS].orEmpty()),
+            smartPersonalized = prefs[Keys.SMART_PERSONALIZED] ?: false,
+            smartActiveDays = (prefs[Keys.SMART_ACTIVE_DAYS] ?: 0).coerceAtLeast(0),
+            activityBuckets = buckets,
             weatherCity = prefs[Keys.WEATHER_CITY].orEmpty(),
             aiNudgesEnabled = prefs[Keys.AI_NUDGES_ENABLED] ?: true,
             trendsEnabled = prefs[Keys.TRENDS_ENABLED] ?: true,
             recentTemplateIds = recentList,
             emptyWardrobeNudged = prefs[Keys.EMPTY_WARDROBE_NUDGED] ?: false,
             askedFirstItemPrompt = prefs[Keys.ASKED_FIRST_ITEM_PROMPT] ?: false,
+            askedPostSignUpPrompt = prefs[Keys.ASKED_POST_SIGN_UP_PROMPT] ?: false,
+            permissionDenied = prefs[Keys.PERMISSION_DENIED] ?: false,
             lastSignalIndex = (prefs[Keys.LAST_SIGNAL_INDEX] ?: 0).coerceAtLeast(0),
             cachedCityKey = prefs[Keys.CACHED_CITY_KEY].orEmpty(),
             cachedLat = prefs[Keys.CACHED_LAT] ?: Double.NaN,
@@ -102,11 +128,44 @@ class NotificationSettingsStore(context: Context) {
         dataStore.edit { it[Keys.FREQUENCY] = frequency.key }
     }
 
-    suspend fun setTime(hour: Int, minute: Int) {
-        dataStore.edit {
-            it[Keys.HOUR] = hour.coerceIn(0, 23)
-            it[Keys.MINUTE] = minute.coerceIn(0, 59)
+    /**
+     * Records a foreground app open on-device only, prunes entries older than 30 days,
+     * removes any legacy manual time keys, and updates the cached smart schedule.
+     */
+    suspend fun recordAppOpen(nowMillis: Long = System.currentTimeMillis()) {
+        dataStore.edit { prefs ->
+            val current = SmartNudgePlanner.decodeBuckets(prefs[Keys.ACTIVITY_LOG].orEmpty())
+            val updated = SmartNudgePlanner.recordForegroundOpen(current, nowMillis)
+            val schedule = SmartNudgePlanner.computeSmartSchedule(updated, nowMillis)
+            prefs[Keys.ACTIVITY_LOG] = SmartNudgePlanner.encodeBuckets(updated)
+            prefs[Keys.SMART_HOUR] = schedule.hour
+            prefs[Keys.SMART_MINUTE] = schedule.minute
+            prefs[Keys.SMART_WEEKDAYS] = SmartNudgePlanner.encodeWeekdays(schedule.activeWeekdays)
+            prefs[Keys.SMART_PERSONALIZED] = schedule.isPersonalized
+            prefs[Keys.SMART_ACTIVE_DAYS] = schedule.activeDaysCount
+            prefs.remove(Keys.LEGACY_HOUR)
+            prefs.remove(Keys.LEGACY_MINUTE)
         }
+    }
+
+    /**
+     * Prunes >30-day local activity buckets and recomputes today's smart nudge schedule.
+     */
+    suspend fun recalculateSmartSchedule(nowMillis: Long = System.currentTimeMillis()): NotificationSettings {
+        dataStore.edit { prefs ->
+            val current = SmartNudgePlanner.decodeBuckets(prefs[Keys.ACTIVITY_LOG].orEmpty())
+            val pruned = SmartNudgePlanner.pruneOldBuckets(current, nowMillis)
+            val schedule = SmartNudgePlanner.computeSmartSchedule(pruned, nowMillis)
+            prefs[Keys.ACTIVITY_LOG] = SmartNudgePlanner.encodeBuckets(pruned)
+            prefs[Keys.SMART_HOUR] = schedule.hour
+            prefs[Keys.SMART_MINUTE] = schedule.minute
+            prefs[Keys.SMART_WEEKDAYS] = SmartNudgePlanner.encodeWeekdays(schedule.activeWeekdays)
+            prefs[Keys.SMART_PERSONALIZED] = schedule.isPersonalized
+            prefs[Keys.SMART_ACTIVE_DAYS] = schedule.activeDaysCount
+            prefs.remove(Keys.LEGACY_HOUR)
+            prefs.remove(Keys.LEGACY_MINUTE)
+        }
+        return read()
     }
 
     suspend fun setWeatherCity(city: String) {
@@ -150,6 +209,14 @@ class NotificationSettingsStore(context: Context) {
         dataStore.edit { it[Keys.ASKED_FIRST_ITEM_PROMPT] = asked }
     }
 
+    suspend fun setAskedPostSignUpPrompt(asked: Boolean) {
+        dataStore.edit { it[Keys.ASKED_POST_SIGN_UP_PROMPT] = asked }
+    }
+
+    suspend fun setPermissionDenied(denied: Boolean) {
+        dataStore.edit { it[Keys.PERMISSION_DENIED] = denied }
+    }
+
     suspend fun setLastSignalIndex(index: Int) {
         dataStore.edit { it[Keys.LAST_SIGNAL_INDEX] = index.coerceAtLeast(0) }
     }
@@ -164,5 +231,22 @@ class NotificationSettingsStore(context: Context) {
 
     companion object {
         const val MAX_RECENT_TEMPLATES = 20
+
+        /**
+         * New accounts and existing users who never changed this preference default to ON.
+         * Users who explicitly turned it OFF keep their saved false value.
+         */
+        fun resolveNudgesEnabled(storedValue: Boolean?): Boolean = storedValue ?: true
+
+        fun shouldShowPostSignUpNotificationPrompt(
+            isAndroid13Plus: Boolean,
+            hasPermission: Boolean,
+            settings: NotificationSettings,
+        ): Boolean =
+            isAndroid13Plus &&
+                !hasPermission &&
+                settings.nudgesEnabled &&
+                !settings.askedPostSignUpPrompt &&
+                !settings.askedFirstItemPrompt
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +38,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +69,7 @@ import com.example.ui.components.ClosetAvatar
 import com.example.ui.components.GLASS_TOP_BAR_CONTENT_TOP_PADDING
 import com.example.ui.components.NotificationsCard
 import com.example.ui.components.ObserveNavBarScrollVisibility
+import com.example.ui.components.OpenMeteoAttributionLink
 import com.example.ui.components.SCREEN_BOTTOM_EXTRA_PADDING
 import com.example.ui.components.ScreenScaffold
 import com.example.ui.components.ShimmerBox
@@ -97,12 +101,16 @@ fun ProfileScreen(
     resetTimeLabel: String = "",
     holidayAnimationsEnabled: Boolean = true,
     onToggleHolidayAnimations: (Boolean) -> Unit = {},
+    seasonalScenesSubtitle: String = "Now: Winter",
+    onPreviewSeasonalScene: () -> Unit = {},
+    styleProfileSummary: String = "Tell Momo your fit, styles & colours",
+    onOpenStyleSurvey: () -> Unit = {},
     onVoiceError: (String) -> Unit = {},
     notificationSettings: NotificationSettings = NotificationSettings(),
     notificationPermissionDenied: Boolean = false,
+    notificationPermissionGranted: Boolean = true,
     onToggleNudges: (Boolean) -> Unit = {},
     onSelectNudgeFrequency: (NudgeFrequency) -> Unit = {},
-    onSelectNudgeTime: (Int, Int) -> Unit = { _, _ -> },
     onSaveWeatherCity: (String) -> Unit = {},
     onToggleAiNudges: (Boolean) -> Unit = {},
     onToggleTrendAlerts: (Boolean) -> Unit = {},
@@ -282,6 +290,55 @@ fun ProfileScreen(
                             Text("Save notes", style = MaterialTheme.typography.labelLarge)
                         }
                     }
+                }
+            }
+
+            // 2b. Style profile survey entry card
+            Surface(
+                onClick = onOpenStyleSurvey,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(28.dp))
+                    .testTag("profile_style_survey_card"),
+                shape = RoundedCornerShape(28.dp),
+                color = colors.card,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Style profile",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = styleProfileSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedForeground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Edit style profile",
+                        tint = colors.mutedForeground,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
 
@@ -495,7 +552,7 @@ fun ProfileScreen(
                 }
             }
 
-            // 3b. Holiday animations toggle
+            // 3b. Seasonal scenes toggle + Preview button
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -506,10 +563,10 @@ fun ProfileScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .heightIn(min = 64.dp)
+                        .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NightsStay,
@@ -519,22 +576,33 @@ fun ProfileScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Holiday animations",
+                            text = "Seasonal scenes",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Seasonal frost scenes on the nav bar",
+                            text = seasonalScenesSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.mutedForeground,
+                        )
+                    }
+                    TextButton(
+                        onClick = onPreviewSeasonalScene,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("seasonal_scenes_preview_button"),
+                    ) {
+                        Text(
+                            text = "Preview",
+                            style = MaterialTheme.typography.labelMedium,
                         )
                     }
                     Switch(
                         checked = holidayAnimationsEnabled,
                         onCheckedChange = onToggleHolidayAnimations,
-                        modifier = Modifier.testTag("holiday_animations_toggle"),
+                        modifier = Modifier.testTag("seasonal_scenes_toggle"),
                     )
                 }
             }
@@ -543,9 +611,9 @@ fun ProfileScreen(
             NotificationsCard(
                 settings = notificationSettings,
                 permissionDenied = notificationPermissionDenied,
+                hasPermission = notificationPermissionGranted,
                 onToggleNudges = onToggleNudges,
                 onSelectFrequency = onSelectNudgeFrequency,
-                onSelectTime = onSelectNudgeTime,
                 onSaveWeatherCity = onSaveWeatherCity,
                 onToggleAiNudges = onToggleAiNudges,
                 onToggleTrends = onToggleTrendAlerts,
@@ -690,6 +758,33 @@ fun ProfileScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // 4b. About & attribution card
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(28.dp))
+                    .testTag("profile_about_card"),
+                shape = RoundedCornerShape(28.dp),
+                color = colors.card,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "About",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Closet Stylist",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedForeground,
+                    )
+                    OpenMeteoAttributionLink()
                 }
             }
 

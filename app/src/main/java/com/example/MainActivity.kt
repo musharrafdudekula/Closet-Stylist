@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -45,9 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.edit
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -84,17 +90,33 @@ import com.example.ui.components.CreateOutfitSheet
 import com.example.ui.components.DeleteAccountSheet
 import com.example.ui.components.DeleteLookSheet
 import com.example.ui.components.EditProfileSheet
+import com.example.frost.CalendarDay
 import com.example.frost.IslandFrostController
+import com.example.frost.SeasonalCalendar
+import com.example.frost.UserLocaleInfo
+import com.example.ui.components.LocationExplanationDialog
 import com.example.ui.components.MomoVoiceSheet
 import com.example.ui.components.NotificationExplanationDialog
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.OutfitSheet
+import com.example.ui.components.WeatherSheet
+import com.example.data.StyleProfile
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ItemDetailScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.StyleSurveyScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.WardrobeScreen
 import com.example.ui.theme.ClosetStylistTheme
+import com.example.weather.CitySearchResult
+import com.example.weather.LiveWeatherClient
+import com.example.weather.LocationHelper
+import com.example.weather.WeatherForecast
+import com.example.weather.WeatherMode
+import com.example.weather.WeatherPreferencesStore
+import com.example.weather.WeatherSelection
+import com.example.weather.WeatherUiState
+import kotlin.math.abs
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -177,6 +199,14 @@ class MainActivity : ComponentActivity() {
                     onRegisterFrostController = { activeFrostController = it },
                 )
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val appContext = applicationContext
+        lifecycleScope.launch {
+            NotificationSettingsStore(appContext).recordAppOpen()
         }
     }
 
@@ -303,10 +333,46 @@ private fun ClosetAppShell(
         initialValue = null,
     )
     val notificationSettings = notificationSettingsOrNull ?: NotificationSettings()
-    var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(NotificationChannels.hasNotificationPermission(context))
+    }
     var showNotifExplanationDialog by rememberSaveable { mutableStateOf(false) }
+    var isPostSignUpPrompt by rememberSaveable { mutableStateOf(false) }
+    var lastPermissionLaunchAtMs by remember { mutableStateOf(0L) }
     var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var sawLoadedEmptyWardrobe by rememberSaveable { mutableStateOf(false) }
+
+    val weatherStore = remember(context) { WeatherPreferencesStore(context) }
+    val storedWeatherOrNull by weatherStore.stateFlow.collectAsStateWithLifecycle(initialValue = null)
+    var hasLocationPermission by remember {
+        mutableStateOf(LocationHelper.hasCoarseLocationPermission(context))
+    }
+    var showWeatherSheet by rememberSaveable { mutableStateOf(false) }
+    var showLocationExplanationDialog by rememberSaveable { mutableStateOf(false) }
+    var liveForecast by remember { mutableStateOf<WeatherForecast?>(null) }
+    var weatherLoading by remember { mutableStateOf(false) }
+    var weatherFromCache by remember { mutableStateOf(false) }
+    var weatherError by remember { mutableStateOf<String?>(null) }
+    var citySuggestions by remember { mutableStateOf<List<CitySearchResult>>(emptyList()) }
+    var citySearchLoading by remember { mutableStateOf(false) }
+    var citySearchError by remember { mutableStateOf<String?>(null) }
+    var weatherRefreshTick by remember { mutableStateOf(0) }
+    var forceNextWeatherRefresh by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = NotificationChannels.hasNotificationPermission(context)
+                hasNotificationPermission = granted
+                if (granted) {
+                    scope.launch { notificationStore.setPermissionDenied(false) }
+                }
+                hasLocationPermission = LocationHelper.hasCoarseLocationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val vm: ClosetViewModel = viewModel(
         key = uid,
@@ -322,6 +388,7 @@ private fun ClosetAppShell(
 
     val currentTab by vm.currentTab.collectAsStateWithLifecycle()
     val profileState by vm.profileState.collectAsStateWithLifecycle()
+    val styleProfileState by vm.styleProfileState.collectAsStateWithLifecycle()
     val itemsState by vm.itemsState.collectAsStateWithLifecycle()
     val looksState by vm.looksState.collectAsStateWithLifecycle()
     val photosState by vm.photosState.collectAsStateWithLifecycle()
@@ -378,6 +445,14 @@ private fun ClosetAppShell(
         mutableStateOf(uiPrefs.getBoolean("holiday_animations_enabled", true))
     }
     val frostController = remember(uid) { IslandFrostController() }
+    val festivals = remember(context) { SeasonalCalendar.loadFestivalsFromAssets(context) }
+    var seasonalToday by remember { mutableStateOf(CalendarDay.today()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(SeasonalCalendar.millisUntilNextMidnight())
+            seasonalToday = CalendarDay.today()
+        }
+    }
     DisposableEffect(frostController) {
         onRegisterFrostController(frostController)
         onDispose { onRegisterFrostController(null) }
@@ -423,6 +498,9 @@ private fun ClosetAppShell(
     var changingEmailBusy by remember { mutableStateOf(false) }
     var showChangePasswordSheet by rememberSaveable { mutableStateOf(false) }
     var changingPasswordBusy by remember { mutableStateOf(false) }
+    var showStyleSurvey by rememberSaveable { mutableStateOf(false) }
+    var styleSurveyFromProfile by rememberSaveable { mutableStateOf(false) }
+    var savingStyleSurvey by remember { mutableStateOf(false) }
     val hasEmailAuth = remember(uid) { isEmailPasswordUser() }
 
     val itemsList = (itemsState as? UiState.Success)?.data.orEmpty()
@@ -437,24 +515,42 @@ private fun ClosetAppShell(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        val wasPostSignUp = isPostSignUpPrompt
+        val elapsedMs = System.currentTimeMillis() - lastPermissionLaunchAtMs
+        isPostSignUpPrompt = false
+        hasNotificationPermission = granted
         if (granted) {
-            notificationPermissionDenied = false
+            scope.launch { notificationStore.setPermissionDenied(false) }
             val action = pendingActionAfterPermission
             pendingActionAfterPermission = null
             action?.invoke()
         } else {
-            notificationPermissionDenied = true
             pendingActionAfterPermission = null
-            scope.launch { notificationStore.setNudgesEnabled(false) }
+            scope.launch { notificationStore.setPermissionDenied(true) }
+            val activity = context as? Activity
+            val permanentlyDenied = activity != null &&
+                elapsedMs in 0L..450L &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
+            if (!wasPostSignUp && permanentlyDenied) {
+                vm.showToast(
+                    "Notifications are turned off. Tap Open notification settings to enable them.",
+                    ToastType.INFO,
+                )
+            }
         }
     }
 
     val requestNotificationsWithExplanation: (() -> Unit) -> Unit = { onGranted ->
         if (NotificationChannels.hasNotificationPermission(context)) {
-            notificationPermissionDenied = false
+            hasNotificationPermission = true
+            scope.launch { notificationStore.setPermissionDenied(false) }
             onGranted()
         } else {
             pendingActionAfterPermission = onGranted
+            isPostSignUpPrompt = false
             showNotifExplanationDialog = true
         }
     }
@@ -468,14 +564,17 @@ private fun ClosetAppShell(
         )
     }
 
-    // Keep WorkManager periodic schedule synced with settings (wait for DataStore load)
+    // Keep WorkManager schedule synced automatically when enabled and permission is granted
     LaunchedEffect(
         notificationSettingsOrNull?.nudgesEnabled,
-        notificationSettingsOrNull?.hour,
-        notificationSettingsOrNull?.minute,
+        notificationSettingsOrNull?.frequency,
+        notificationSettingsOrNull?.smartHour,
+        notificationSettingsOrNull?.smartMinute,
+        notificationSettingsOrNull?.smartActiveWeekdays,
+        hasNotificationPermission,
     ) {
         val loaded = notificationSettingsOrNull ?: return@LaunchedEffect
-        if (loaded.nudgesEnabled) {
+        if (loaded.nudgesEnabled && hasNotificationPermission) {
             NudgeScheduler.schedulePeriodic(context, loaded)
         } else {
             NudgeScheduler.cancelPeriodic(context)
@@ -538,25 +637,299 @@ private fun ClosetAppShell(
         }
     }
 
-    // Contextual one-time permission prompt right after the user saves their first wardrobe item
-    LaunchedEffect(itemsState, notificationSettingsOrNull?.askedFirstItemPrompt) {
+    // Open Style profile survey automatically right after sign-up, or once on next launch
+    // for existing users without a saved style profile.
+    val styleSurveyPrefKey = "style_survey_prompted_$uid"
+    LaunchedEffect(styleProfileState) {
+        val loaded = styleProfileState as? UiState.Success ?: return@LaunchedEffect
+        if (loaded.data == null && !showStyleSurvey && !uiPrefs.getBoolean(styleSurveyPrefKey, false)) {
+            styleSurveyFromProfile = false
+            showStyleSurvey = true
+        }
+    }
+
+    // On Android 13+, ask once after sign-up finishes (inside the app, never on AuthScreen).
+    LaunchedEffect(
+        notificationSettingsOrNull?.askedPostSignUpPrompt,
+        notificationSettingsOrNull?.askedFirstItemPrompt,
+        notificationSettingsOrNull?.nudgesEnabled,
+        hasNotificationPermission,
+        showStyleSurvey,
+    ) {
         val loadedSettings = notificationSettingsOrNull ?: return@LaunchedEffect
-        val loadedItems = (itemsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (loadedItems.isEmpty()) {
-            sawLoadedEmptyWardrobe = true
-        } else if (
-            sawLoadedEmptyWardrobe &&
-            !loadedSettings.askedFirstItemPrompt &&
-            !NotificationChannels.hasNotificationPermission(context)
+        if (showStyleSurvey) return@LaunchedEffect
+        if (
+            NotificationSettingsStore.shouldShowPostSignUpNotificationPrompt(
+                isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                hasPermission = hasNotificationPermission,
+                settings = loadedSettings,
+            )
         ) {
-            sawLoadedEmptyWardrobe = false
-            notificationStore.setAskedFirstItemPrompt(true)
-            pendingActionAfterPermission = {
-                scope.launch {
-                    notificationStore.setNudgesEnabled(true)
+            delay(600L)
+            val stillNeedsPrompt = !showStyleSurvey &&
+                NotificationSettingsStore.shouldShowPostSignUpNotificationPrompt(
+                    isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                    hasPermission = NotificationChannels.hasNotificationPermission(context),
+                    settings = loadedSettings,
+                )
+            if (stillNeedsPrompt) {
+                pendingActionAfterPermission = {
+                    scope.launch {
+                        notificationStore.setPermissionDenied(false)
+                        notificationStore.setNudgesEnabled(true)
+                    }
+                }
+                isPostSignUpPrompt = true
+                showNotifExplanationDialog = true
+                scope.launch { notificationStore.setAskedPostSignUpPrompt(true) }
+            }
+        }
+    }
+
+    val activeWeatherSelection = storedWeatherOrNull?.selection ?: WeatherSelection()
+    val effectiveForecast = liveForecast ?: storedWeatherOrNull?.cachedForecast
+    val weatherUiState = remember(
+        activeWeatherSelection,
+        effectiveForecast,
+        weatherLoading,
+        weatherFromCache,
+        isOnline,
+        weatherError,
+        hasLocationPermission,
+        citySuggestions,
+        citySearchLoading,
+        citySearchError,
+    ) {
+        WeatherUiState(
+            selection = activeWeatherSelection,
+            forecast = effectiveForecast,
+            isLoading = weatherLoading,
+            isFromCache = weatherFromCache,
+            isOffline = !isOnline,
+            errorMessage = weatherError,
+            locationPermissionGranted = hasLocationPermission,
+            citySuggestions = citySuggestions,
+            citySearchLoading = citySearchLoading,
+            citySearchError = citySearchError,
+        )
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasLocationPermission = granted
+        if (granted) {
+            weatherError = null
+            forceNextWeatherRefresh = true
+            weatherRefreshTick++
+        } else {
+            weatherError = "Location denied — search for your city instead."
+            showWeatherSheet = true
+        }
+    }
+
+    // Keep ViewModel synced with live weather summary + rich Gemini prompt text
+    LaunchedEffect(weatherUiState.summaryText, weatherUiState.stylistPromptText) {
+        vm.setLiveWeather(weatherUiState.summaryText, weatherUiState.stylistPromptText)
+    }
+
+    // Resolve device region/hemisphere for seasonal scenes when permission is granted
+    // even if the user switched weather to a custom trip city or manual text.
+    val storedDeviceLocation = storedWeatherOrNull?.deviceLocation
+    LaunchedEffect(hasLocationPermission, storedDeviceLocation?.hasCoordinates, storedDeviceLocation?.countryCode) {
+        if (!hasLocationPermission) return@LaunchedEffect
+        if (storedDeviceLocation?.hasCoordinates == true && storedDeviceLocation.countryCode.isNotBlank()) {
+            return@LaunchedEffect
+        }
+        val loc = LocationHelper.getApproximateLocation(context) ?: return@LaunchedEffect
+        val code = SeasonalCalendar.normalizeCountryCode(loc.countryCode, loc.countryName)
+        weatherStore.saveDeviceLocation(
+            latitude = loc.latitude,
+            longitude = loc.longitude,
+            countryCode = code,
+            region = loc.region,
+        )
+    }
+
+    val activeSeasonalState = remember(
+        seasonalToday,
+        festivals,
+        hasLocationPermission,
+        storedDeviceLocation,
+    ) {
+        val localeInfo = if (hasLocationPermission && storedDeviceLocation != null && storedDeviceLocation.hasCoordinates) {
+            UserLocaleInfo(
+                latitude = storedDeviceLocation.latitude,
+                longitude = storedDeviceLocation.longitude,
+                countryCode = storedDeviceLocation.countryCode,
+                region = storedDeviceLocation.region,
+                hasLocation = true,
+            )
+        } else {
+            UserLocaleInfo(
+                latitude = null,
+                longitude = null,
+                countryCode = java.util.Locale.getDefault().country,
+                region = "",
+                hasLocation = false,
+            )
+        }
+        SeasonalCalendar.resolve(
+            today = seasonalToday,
+            locale = localeInfo,
+            festivals = festivals,
+        )
+    }
+
+    LaunchedEffect(activeSeasonalState.activeTheme, frostController) {
+        frostController.updateActiveTheme(activeSeasonalState.activeTheme)
+    }
+
+    // First time Home loads, ask once for approximate location (after survey & notification dialog)
+    LaunchedEffect(
+        currentTab,
+        storedWeatherOrNull?.selection?.mode,
+        storedWeatherOrNull?.selection?.askedLocationPermission,
+        hasLocationPermission,
+        showNotifExplanationDialog,
+        showStyleSurvey,
+    ) {
+        val loaded = storedWeatherOrNull ?: return@LaunchedEffect
+        if (
+            currentTab == AppTab.TODAY &&
+            !showStyleSurvey &&
+            !showNotifExplanationDialog &&
+            loaded.selection.mode == WeatherMode.AUTO &&
+            !loaded.selection.askedLocationPermission &&
+            !hasLocationPermission
+        ) {
+            delay(500L)
+            if (!showStyleSurvey && !showNotifExplanationDialog && !LocationHelper.hasCoarseLocationPermission(context)) {
+                showLocationExplanationDialog = true
+                scope.launch { weatherStore.setAskedLocationPermission(true) }
+            }
+        }
+    }
+
+    // Fetch / refresh live weather with 30-minute DataStore cache and offline fallback
+    LaunchedEffect(
+        storedWeatherOrNull?.selection?.mode,
+        storedWeatherOrNull?.selection?.latitude,
+        storedWeatherOrNull?.selection?.longitude,
+        storedWeatherOrNull?.selection?.cityName,
+        hasLocationPermission,
+        isOnline,
+        weatherRefreshTick,
+    ) {
+        val loaded = storedWeatherOrNull ?: return@LaunchedEffect
+        val sel = loaded.selection
+        val cached = liveForecast ?: loaded.cachedForecast
+        val force = forceNextWeatherRefresh
+        forceNextWeatherRefresh = false
+
+        when (sel.mode) {
+            WeatherMode.MANUAL -> {
+                weatherLoading = false
+                weatherError = null
+                weatherFromCache = false
+            }
+
+            WeatherMode.CUSTOM_CITY -> {
+                if (!sel.hasCoords) {
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                val cacheMatches = cached != null &&
+                    abs(cached.latitude - sel.latitude) < 0.05 &&
+                    abs(cached.longitude - sel.longitude) < 0.05
+                if (!force && cacheMatches && LiveWeatherClient.isCacheFresh(cached.fetchedAtMs)) {
+                    liveForecast = cached
+                    weatherFromCache = true
+                    weatherError = null
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                if (!isOnline) {
+                    if (cacheMatches) {
+                        liveForecast = cached
+                        weatherFromCache = true
+                        weatherError = null
+                    } else {
+                        weatherError = "You're offline. Connect to load weather for ${sel.cityName}."
+                    }
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                weatherLoading = true
+                weatherError = null
+                val res = LiveWeatherClient.fetchForecast(sel.cityName, sel.latitude, sel.longitude)
+                weatherLoading = false
+                res.onSuccess { forecast ->
+                    liveForecast = forecast
+                    weatherFromCache = false
+                    weatherError = null
+                    weatherStore.saveCachedForecast(forecast)
+                }.onFailure { err ->
+                    if (cacheMatches) {
+                        liveForecast = cached
+                        weatherFromCache = true
+                    }
+                    weatherError = err.message ?: "Couldn't load live weather."
                 }
             }
-            showNotifExplanationDialog = true
+
+            WeatherMode.AUTO -> {
+                if (!hasLocationPermission) {
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                if (!force && cached != null && LiveWeatherClient.isCacheFresh(cached.fetchedAtMs)) {
+                    liveForecast = cached
+                    weatherFromCache = true
+                    weatherError = null
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                if (!isOnline) {
+                    if (cached != null) {
+                        liveForecast = cached
+                        weatherFromCache = true
+                        weatherError = null
+                    } else {
+                        weatherError = "You're offline. Connect to load live weather."
+                    }
+                    weatherLoading = false
+                    return@LaunchedEffect
+                }
+                weatherLoading = true
+                weatherError = null
+                val loc = LocationHelper.getApproximateLocation(context)
+                if (loc == null) {
+                    weatherLoading = false
+                    weatherError = "Couldn't detect your approximate area. Pick a city instead."
+                    return@LaunchedEffect
+                }
+                weatherStore.saveDeviceLocation(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    countryCode = SeasonalCalendar.normalizeCountryCode(loc.countryCode, loc.countryName),
+                    region = loc.region,
+                )
+                val res = LiveWeatherClient.fetchForecast(loc.cityName, loc.latitude, loc.longitude)
+                weatherLoading = false
+                res.onSuccess { forecast ->
+                    liveForecast = forecast
+                    weatherFromCache = false
+                    weatherError = null
+                    weatherStore.saveCachedForecast(forecast)
+                }.onFailure { err ->
+                    if (cached != null) {
+                        liveForecast = cached
+                        weatherFromCache = true
+                    }
+                    weatherError = err.message ?: "Couldn't load live weather."
+                }
+            }
         }
     }
 
@@ -573,7 +946,9 @@ private fun ClosetAppShell(
         showDeleteAccountSheet ||
         showChangeEmailSheet ||
         showChangePasswordSheet ||
-        showNotifExplanationDialog
+        showNotifExplanationDialog ||
+        showLocationExplanationDialog ||
+        showWeatherSheet
     val selectedItem = remember(selectedItemId, itemsList) {
         selectedItemId?.let { id -> itemsList.firstOrNull { it.id == id } }
     }
@@ -642,7 +1017,12 @@ private fun ClosetAppShell(
                         loadImageDoc = vm::loadItemImageDoc,
                         onNavBarVisibilityChange = { navBarVisible = it },
                         onSelectOccasion = vm::setOccasion,
-                        onToggleWeather = vm::toggleWeather,
+                        weatherState = weatherUiState,
+                        onOpenWeatherSheet = { showWeatherSheet = true },
+                        onRetryWeather = {
+                            forceNextWeatherRefresh = true
+                            weatherRefreshTick++
+                        },
                         onNotesChange = vm::setNotes,
                         onClearRequiredPiece = vm::clearRequiredPiece,
                         onBoopMomo = vm::boopMomo,
@@ -813,13 +1193,25 @@ private fun ClosetAppShell(
                             holidayAnimationsEnabled = enabled
                             uiPrefs.edit { putBoolean("holiday_animations_enabled", enabled) }
                         },
+                        seasonalScenesSubtitle = activeSeasonalState.subtitle,
+                        onPreviewSeasonalScene = {
+                            frostController.triggerPreview()
+                        },
+                        styleProfileSummary = (styleProfileState as? UiState.Success)?.data?.summaryLine()
+                            ?: "Tell Momo your fit, styles & colours",
+                        onOpenStyleSurvey = {
+                            styleSurveyFromProfile = true
+                            showStyleSurvey = true
+                        },
                         onVoiceError = { msg -> vm.showToast(msg, ToastType.ERROR) },
                         notificationSettings = notificationSettings,
-                        notificationPermissionDenied = notificationPermissionDenied,
+                        notificationPermissionDenied = !hasNotificationPermission && notificationSettings.permissionDenied,
+                        notificationPermissionGranted = hasNotificationPermission,
                         onToggleNudges = { enabled ->
                             if (enabled) {
                                 requestNotificationsWithExplanation {
                                     scope.launch {
+                                        notificationStore.setPermissionDenied(false)
                                         notificationStore.setNudgesEnabled(true)
                                     }
                                 }
@@ -831,9 +1223,6 @@ private fun ClosetAppShell(
                         },
                         onSelectNudgeFrequency = { freq ->
                             scope.launch { notificationStore.setFrequency(freq) }
-                        },
-                        onSelectNudgeTime = { hour, minute ->
-                            scope.launch { notificationStore.setTime(hour, minute) }
                         },
                         onSaveWeatherCity = { city ->
                             scope.launch {
@@ -878,7 +1267,7 @@ private fun ClosetAppShell(
                 avatarStyleIndex = currentProfileData?.avatarStyle ?: 0,
                 avatarBase64 = currentProfileData?.avatarBase64,
                 frostController = frostController,
-                holidayAnimationsEnabled = holidayAnimationsEnabled && selectedItem == null && !anySheetOpen && !isSelecting,
+                holidayAnimationsEnabled = holidayAnimationsEnabled && selectedItem == null && !anySheetOpen && !isSelecting && !showStyleSurvey,
                 onSelectTab = { tab ->
                     navBarVisible = true
                     // QA-39: switching tabs closes an open item page instead of leaving it on top.
@@ -1218,8 +1607,10 @@ private fun ClosetAppShell(
             onConfirm = {
                 showNotifExplanationDialog = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    lastPermissionLaunchAtMs = System.currentTimeMillis()
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
+                    isPostSignUpPrompt = false
                     val action = pendingActionAfterPermission
                     pendingActionAfterPermission = null
                     action?.invoke()
@@ -1227,8 +1618,123 @@ private fun ClosetAppShell(
             },
             onDismiss = {
                 showNotifExplanationDialog = false
+                isPostSignUpPrompt = false
                 pendingActionAfterPermission = null
                 scope.launch { notificationStore.setNudgesEnabled(false) }
+            },
+        )
+    }
+
+    if (showLocationExplanationDialog) {
+        LocationExplanationDialog(
+            onAllow = {
+                showLocationExplanationDialog = false
+                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            },
+            onEnterCityInstead = {
+                showLocationExplanationDialog = false
+                showWeatherSheet = true
+            },
+        )
+    }
+
+    if (showWeatherSheet) {
+        WeatherSheet(
+            state = weatherUiState,
+            onDismiss = {
+                showWeatherSheet = false
+                citySuggestions = emptyList()
+                citySearchError = null
+            },
+            onSearchCities = { query ->
+                if (query.length < 2) {
+                    citySuggestions = emptyList()
+                    citySearchError = null
+                    citySearchLoading = false
+                } else {
+                    citySearchLoading = true
+                    citySearchError = null
+                    scope.launch {
+                        LiveWeatherClient.searchCities(query)
+                            .onSuccess { results ->
+                                citySearchLoading = false
+                                citySuggestions = results
+                            }
+                            .onFailure { err ->
+                                citySearchLoading = false
+                                citySuggestions = emptyList()
+                                citySearchError = err.message
+                            }
+                    }
+                }
+            },
+            onSelectCity = { city ->
+                citySuggestions = emptyList()
+                citySearchError = null
+                scope.launch {
+                    weatherStore.selectCustomCity(city, activeWeatherSelection.dateOffsetDays)
+                    forceNextWeatherRefresh = true
+                    weatherRefreshTick++
+                }
+            },
+            onSelectDateOffset = { offset ->
+                scope.launch {
+                    weatherStore.setDateOffset(offset)
+                }
+            },
+            onSaveManualWeather = { manual ->
+                scope.launch {
+                    weatherStore.setManualWeather(manual)
+                    showWeatherSheet = false
+                }
+            },
+            onUseMyLocation = {
+                scope.launch {
+                    weatherStore.selectAutoMode(dateOffsetDays = 0)
+                    if (LocationHelper.hasCoarseLocationPermission(context)) {
+                        hasLocationPermission = true
+                        forceNextWeatherRefresh = true
+                        weatherRefreshTick++
+                    } else {
+                        showWeatherSheet = false
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                }
+            },
+            onRetry = {
+                forceNextWeatherRefresh = true
+                weatherRefreshTick++
+            },
+        )
+    }
+
+    if (showStyleSurvey) {
+        val initialStyleProfile = (styleProfileState as? UiState.Success)?.data ?: StyleProfile(userId = uid)
+        StyleSurveyScreen(
+            initialProfile = initialStyleProfile,
+            isEditingFromProfile = styleSurveyFromProfile,
+            saving = savingStyleSurvey,
+            onSave = { updated ->
+                savingStyleSurvey = true
+                uiPrefs.edit { putBoolean(styleSurveyPrefKey, true) }
+                vm.saveStyleProfile(updated) { ok ->
+                    savingStyleSurvey = false
+                    if (ok) {
+                        showStyleSurvey = false
+                        vm.showToast("Style profile saved!", ToastType.SUCCESS)
+                    }
+                }
+            },
+            onSkipAll = { skippedDraft ->
+                savingStyleSurvey = true
+                uiPrefs.edit { putBoolean(styleSurveyPrefKey, true) }
+                vm.saveStyleProfile(skippedDraft) {
+                    savingStyleSurvey = false
+                    showStyleSurvey = false
+                }
+            },
+            onClose = {
+                showStyleSurvey = false
             },
         )
     }

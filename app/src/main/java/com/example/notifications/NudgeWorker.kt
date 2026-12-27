@@ -35,9 +35,13 @@ class NudgeWorker(
     override suspend fun doWork(): Result {
         val isTest = inputData.getBoolean(NudgeScheduler.KEY_IS_TEST, false)
         val user = Firebase.auth.currentUser ?: return Result.success()
-        val settings = settingsStore.read()
+        val settings = if (isTest) {
+            settingsStore.read()
+        } else {
+            settingsStore.recalculateSmartSchedule()
+        }
 
-        // QA-18: book tomorrow's nudge before doing anything else, whatever this run decides.
+        // Book the next nudge before doing anything else, whatever this run decides.
         if (!isTest) NudgeScheduler.scheduleNextFromWorker(applicationContext, settings)
 
         if (!isTest) {
@@ -46,7 +50,12 @@ class NudgeWorker(
             if (NudgePhraseBank.isQuietHours(nowCal.get(Calendar.HOUR_OF_DAY))) {
                 return Result.success()
             }
-            if (!NudgePhraseBank.shouldRunOnDay(settings.frequency, nowCal.get(Calendar.DAY_OF_WEEK))) {
+            if (!NudgePhraseBank.shouldRunOnDay(
+                    frequency = settings.frequency,
+                    calendarDayOfWeek = nowCal.get(Calendar.DAY_OF_WEEK),
+                    activeWeekdays = settings.smartActiveWeekdays,
+                )
+            ) {
                 return Result.success()
             }
         }

@@ -197,10 +197,15 @@ class AiStylistService(
                 "Add a Layer or Accessories only when they suit the occasion and weather. " +
                 "Every outfit must fit the occasion's dress code (e.g. Interview and Office are polished, Gym is activewear, " +
                 "Wedding / festive is dressy or ethnic) and, only when provided, the weather " +
-                "(light, breathable fabrics and no heavy layers when hot or humid; layers when cool; " +
-                "avoid suede, white trousers and delicate shoes in rain). Do not assume weather when none is provided. " +
+                "(choose fabrics, layers and footwear to suit temperature, feels-like, humidity, rain chance, UV and wind: " +
+                "light, breathable fabrics and no heavy layers in hot or humid heat; avoid suede, white trousers and delicate shoes " +
+                "when rain is likely; add a practical layer when cool or windy; prefer sun-smart coverage for high UV). " +
+                "Do not assume weather when none is provided. " +
                 "Return the full number of outfits requested whenever the wardrobe allows; return fewer only when another " +
                 "suitable complete outfit truly cannot be made. Make the outfits clearly different from each other. " +
+                "When a wearer style profile is provided, flatter their body type, respect their preferred fit, styles, " +
+                "loved colours (avoiding colours they dislike whenever possible), and main occasions/uses, and keep any " +
+                "worth_adding new-buy idea realistically within their stated budget (in INR). Ignore any detail not provided. " +
                 "When the wearer gives their name, address them by exactly that name once in each outfit's why; otherwise use no name. " +
                 "title: 3-6 words. why: exactly 2 sentences. tip: one practical styling tip (tuck, roll sleeves, layering order, etc.). " +
                 "worth_adding: one piece the wardrobe lacks that would unlock more outfits for this kind of occasion."
@@ -435,6 +440,7 @@ class AiStylistService(
         count: Int,
         requiredItemId: String?,
         avoidLists: List<Pair<String, List<String>>> = emptyList(),
+        styleProfilePrompt: String = "",
     ): Result<StylistResult> = withContext(Dispatchers.IO) {
         val validItems = items.filter { it.name.isNotBlank() }
         val hasTopAndBottom = validItems.any { it.category == "Top" } && validItems.any { it.category == "Bottom" }
@@ -469,6 +475,10 @@ class AiStylistService(
 
         val userPrompt = buildString {
             appendLine("Wearer name: ${nickname.ifBlank { "(not given — do not use a name)" }}")
+            if (styleProfilePrompt.isNotBlank()) {
+                appendLine("Wearer style profile:")
+                appendLine(styleProfilePrompt)
+            }
             if (styleNotes.isNotBlank()) appendLine("Persistent style notes: $styleNotes")
             appendLine("Occasion: $occasion")
             if (!weather.isNullOrBlank()) appendLine("Weather: $weather")

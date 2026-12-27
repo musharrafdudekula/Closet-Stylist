@@ -24,14 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,14 +40,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,21 +55,20 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.example.data.MascotMood
 import com.example.notifications.NotificationSettings
 import com.example.notifications.NudgeFrequency
 import com.example.ui.theme.ClosetTheme
 import java.util.Calendar
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsCard(
     settings: NotificationSettings,
     permissionDenied: Boolean,
+    hasPermission: Boolean = true,
     onToggleNudges: (Boolean) -> Unit,
     onSelectFrequency: (NudgeFrequency) -> Unit,
-    onSelectTime: (hour: Int, minute: Int) -> Unit,
     onSaveWeatherCity: (String) -> Unit,
     onToggleAiNudges: (Boolean) -> Unit,
     onToggleTrends: (Boolean) -> Unit,
@@ -82,21 +76,21 @@ fun NotificationsCard(
     onOpenSystemSettings: () -> Unit,
 ) {
     val colors = ClosetTheme.colors
+    val effectiveNudgesEnabled = settings.nudgesEnabled && hasPermission
+    val permissionBlocked = !hasPermission && (permissionDenied || settings.nudgesEnabled)
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
-    var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var cityDraft by remember { mutableStateOf(settings.weatherCity) }
     LaunchedEffect(settings.weatherCity) {
         cityDraft = settings.weatherCity
     }
     val cityDirty = cityDraft.trim() != settings.weatherCity.trim()
 
-    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
-    val formattedTime = remember(settings.hour, settings.minute, context) {
+    val formattedTime = remember(settings.smartHour, settings.smartMinute, context) {
         val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, settings.hour)
-            set(Calendar.MINUTE, settings.minute)
+            set(Calendar.HOUR_OF_DAY, settings.smartHour)
+            set(Calendar.MINUTE, settings.smartMinute)
         }
         DateFormat.getTimeFormat(context).format(cal.time)
     }
@@ -139,36 +133,44 @@ fun NotificationsCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Witty outfit reminders from your closet",
+                        text = if (permissionBlocked) {
+                            "Notifications are turned off for this app. Allow them so Momo can send witty outfit nudges."
+                        } else {
+                            "Witty outfit reminders from your closet"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.mutedForeground,
+                        color = if (permissionBlocked) MaterialTheme.colorScheme.error else colors.mutedForeground,
                     )
                 }
                 Switch(
-                    checked = settings.nudgesEnabled,
+                    checked = effectiveNudgesEnabled,
                     onCheckedChange = onToggleNudges,
                     modifier = Modifier.testTag("notifications_nudges_toggle"),
                 )
             }
 
-            if (permissionDenied) {
+            if (permissionBlocked) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 52.dp, end = 20.dp, bottom = 10.dp),
+                        .padding(start = 52.dp, end = 20.dp, bottom = 14.dp),
                 ) {
-                    Text(
-                        text = "Turn on in Settings",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            textDecoration = TextDecoration.Underline,
+                    Button(
+                        onClick = onOpenSystemSettings,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
-                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clickable(onClick = onOpenSystemSettings)
-                            .padding(vertical = 12.dp)
-                            .testTag("notifications_open_settings_link"),
-                    )
+                            .testTag("notifications_open_settings_button"),
+                    ) {
+                        Text(
+                            text = "Open notification settings",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
 
@@ -179,7 +181,7 @@ fun NotificationsCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
+                    .alpha(if (effectiveNudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -207,7 +209,7 @@ fun NotificationsCard(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clip(CircleShape)
-                                .clickable(enabled = settings.nudgesEnabled) { onSelectFrequency(freq) }
+                                .clickable(enabled = effectiveNudgesEnabled) { onSelectFrequency(freq) }
                                 .testTag("notifications_freq_${freq.key}"),
                             shape = CircleShape,
                             color = if (selected) MaterialTheme.colorScheme.primary else colors.muted,
@@ -230,14 +232,13 @@ fun NotificationsCard(
 
             HorizontalDivider(color = colors.border)
 
-            // Time row
+            // Read-only Smart Time row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
-                    .clickable(enabled = settings.nudgesEnabled) { showTimePicker = true }
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .heightIn(min = 60.dp)
+                    .alpha(if (effectiveNudgesEnabled) 1f else 0.4f)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
                     .testTag("notifications_time_row"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -248,23 +249,18 @@ fun NotificationsCard(
                     tint = colors.mutedForeground,
                     modifier = Modifier.size(20.dp),
                 )
-                Text(
-                    text = "Time",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = formattedTime,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.mutedForeground,
-                    modifier = Modifier.size(20.dp),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Time · Smart",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Around $formattedTime, based on when you usually open the app",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.mutedForeground,
+                    )
+                }
             }
 
             HorizontalDivider(color = colors.border)
@@ -273,12 +269,12 @@ fun NotificationsCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
+                    .alpha(if (effectiveNudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
-                    enabled = settings.nudgesEnabled,
+                    enabled = effectiveNudgesEnabled,
                     value = cityDraft,
                     onValueChange = { if (it.length <= 60) cityDraft = it },
                     singleLine = true,
@@ -342,7 +338,7 @@ fun NotificationsCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 60.dp)
-                    .alpha(if (settings.nudgesEnabled) 1f else 0.4f)
+                    .alpha(if (effectiveNudgesEnabled) 1f else 0.4f)
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -366,7 +362,7 @@ fun NotificationsCard(
                     )
                 }
                 Switch(
-                    enabled = settings.nudgesEnabled,
+                    enabled = effectiveNudgesEnabled,
                     checked = settings.aiNudgesEnabled,
                     onCheckedChange = onToggleAiNudges,
                     modifier = Modifier.testTag("notifications_ai_toggle"),
@@ -434,57 +430,6 @@ fun NotificationsCard(
             }
         }
     }
-
-    if (showTimePicker) {
-        val pickerState = rememberTimePickerState(
-            initialHour = settings.hour,
-            initialMinute = settings.minute,
-            is24Hour = is24Hour,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = { Text("Nudge time") },
-            text = {
-                // QA-04: nudges are skipped during quiet hours (10 PM–8 AM), so don't let a time
-                // in that window be saved silently.
-                val inQuietHours = com.example.notifications.NudgePhraseBank.isQuietHours(pickerState.hour)
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    TimePicker(state = pickerState)
-                    if (inQuietHours) {
-                        Text(
-                            text = "Nudges are paused from 10 PM to 8 AM. Pick a time between 8:00 AM and 9:59 PM.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSelectTime(pickerState.hour, pickerState.minute)
-                        showTimePicker = false
-                    },
-                    enabled = !com.example.notifications.NudgePhraseBank.isQuietHours(pickerState.hour),
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -495,22 +440,20 @@ fun NotificationExplanationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
-            Icon(
-                imageVector = Icons.Rounded.Notifications,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
+            MomoMascot(
+                mood = MascotMood.HAPPY,
+                size = 56.dp,
             )
         },
         title = {
             Text(
-                text = "Turn on notifications?",
+                text = "Can Momo keep an eye on your closet?",
                 style = MaterialTheme.typography.titleMedium,
             )
         },
         text = {
             Text(
-                text = "Get witty outfit nudges and trend alerts. You can change the schedule or turn them off anytime in Profile.",
+                text = "I'll send a few cheeky outfit nudges when your favorite pieces miss the spotlight—plus the odd trend alert. Quiet from 10 PM to 7 AM, and you can mute me anytime in Profile.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -522,15 +465,19 @@ fun NotificationExplanationDialog(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
-                modifier = Modifier.testTag("notif_permission_confirm_button"),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("notif_permission_confirm_button"),
             ) {
-                Text("Allow")
+                Text("Okay, nudge me")
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("notif_permission_dismiss_button"),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("notif_permission_dismiss_button"),
             ) {
                 Text("Not now")
             }
