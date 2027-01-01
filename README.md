@@ -45,9 +45,9 @@ Most of us own plenty of clothes but still stand in front of the wardrobe thinki
 
 ## Features
 
-### What's New in v1.0.0
+### What's New in v1.0.1
 
-The first release covers the whole loop: build your wardrobe from photos, get outfits for any occasion, save the looks you like and get a nudge when it's time to get dressed. See the [release notes](https://github.com/musharrafdudekula/Closet-Stylist/releases/tag/v1.0.0) for everything in this version.
+Tell the stylist about your body type, style and budget, and get outfits that follow the live weather. New buys suggest pieces that complete a look, and the nav island now plays scenes for every season and festivals like Pongal, Diwali and Eid. See the [release notes](https://github.com/musharrafdudekula/Closet-Stylist/releases/tag/v1.0.1) for everything in this version.
 
 <details>
 <summary><b>Wardrobe</b></summary>
@@ -58,6 +58,7 @@ The first release covers the whole loop: build your wardrobe from photos, get ou
 - **Category tabs:** All, Tops, Bottoms, Layers, Sets, Shoes and Accessories, each with a live count.
 - **Filter and sort:** Filter by colour, pattern and wear history.
 - **Multi-select:** Select several pieces and delete them together.
+- **Wardrobe charts:** See your categories, colours and most-worn pieces in Profile.
 
 </details>
 
@@ -65,6 +66,10 @@ The first release covers the whole loop: build your wardrobe from photos, get ou
 <summary><b>Styling</b></summary>
 
 - **Style me:** Pick an occasion and the weather to get a complete outfit with a reason for each piece.
+- **Style profile:** A short, optional survey covers your fit, styles, colours, body type, face shape and budget.
+- **Body and face detection:** Find your body type and face shape from a photo. It runs on your phone, and the photo is never uploaded or saved.
+- **New buys:** Up to three pieces that complete the look, within your budget, with shopping links.
+- **Live weather:** Outfits follow the forecast where you are, or for a trip up to 15 days ahead.
 - **Style notes:** Write your rules once, like fits you prefer or colours to avoid, and the stylist follows them every time.
 - **Create outfit:** Put together a look by hand from up to 12 pieces.
 - **Looks and favorites:** Save outfits and star the ones you love. Favorites show on Today.
@@ -82,9 +87,9 @@ The first release covers the whole loop: build your wardrobe from photos, get ou
 <details>
 <summary><b>Notifications</b></summary>
 
-- **Style nudges:** Witty reminders at a time you choose, daily or 3 times a week, with optional weather-aware and AI-written messages.
+- **Style nudges:** Witty reminders daily or 3 times a week, with optional AI-written messages. Pick a time, or let the app learn when you usually open it.
 - **Trend alerts:** Occasional seasonal picks through Firebase Cloud Messaging.
-- **Quiet hours:** No nudges between 10 PM and 8 AM.
+- **Quiet hours:** No nudges between 10 PM and 7 AM.
 
 </details>
 
@@ -92,7 +97,8 @@ The first release covers the whole loop: build your wardrobe from photos, get ou
 <summary><b>Appearance</b></summary>
 
 - **Floating island navigation:** A nav island and a glass top bar, edge to edge.
-- **Holiday frost:** From 15 December to 6 January, frost and pixel-art scenes play on the nav island after 3 minutes without a touch, until you touch the screen.
+- **Seasonal scenes:** Pixel-art scenes for the season or a festival play on the nav island after 3 minutes without a touch, until you touch the screen.
+- **Haptics:** Subtle touch feedback across the app. You can turn it off in Profile.
 
 </details>
 
@@ -163,7 +169,7 @@ cd Closet-Stylist
 | Mannequin renders | `worker/closet-render-worker.js` | Workers AI as `AI`, KV as `LIMITS`, `FIREBASE_PROJECT_ID` |
 | Email codes (optional) | `worker/closet-otp-worker.js` | KV as `OTP_STORE`, `FIREBASE_PROJECT_ID`, `OTP_FROM_EMAIL`, secrets `RESEND_API_KEY` and `OTP_SECRET` |
 
-Put each Worker's address in `WORKER_URL` in `RenderClient.kt` and `OtpClient.kt`. Email codes also need a domain verified in Resend. Until then, set `CODE_EMAILS_ENABLED = false` in `OtpClient.kt` and the app uses Firebase's verification link.
+Put each Worker's address in `WORKER_URL` in `RenderClient.kt` and `OtpClient.kt`. Email codes also need a domain verified in Resend. They are off by default, and the app uses Firebase's verification link. To turn them on, set `CODE_EMAILS_ENABLED = true` in `OtpClient.kt`.
 
 #### 4. Build
 
